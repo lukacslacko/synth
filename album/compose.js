@@ -1,0 +1,475 @@
+// ======================================================================================
+// The composer: from a planned track to its score. The score is plain data, a sorted list of events and a few automation
+// lanes, worked out completely before anything sounds. The player plays it and the page draws it, so what you see is
+// what you will hear, and jumping to any bar is as easy as starting from the top.
+//
+//   event   { p: part, b: bar, s: step, l: length in steps, t: seconds from the start of the track, d: seconds,
+//             n: MIDI pitch (or an array of them), v: strength, o: how open its filter is, m: 1 if it is the theme, 2 its shadow }
+//   lanes   { name: [[t, value, kind], ...] }, kind 0 jumps to the value, 1 slides to it, 2 slides in proportion
+//
+// Pitches of tunes are scale indices until the last moment (0 is the tonic, 7 the octave), so every tune works in every scale.
+// ======================================================================================
+(root => {
+const ALBUM = root.ALBUM, { clamp, lerp, ramp, mod, sum, rng, semi, fold, inChord, progressions, eight, tension, STYLES, CELLS, lean } = ALBUM;
+const TAU = Math.PI * 2, range = n => Array.from({ length: n }, (_, i) => i);
+const SLOT = { 16: range(16), 12: range(12), 14: range(14), 10: range(10), 20: [...range(16), 12, 13, 14, 15], 18: [...range(16), 0, 1], 22: [...range(16), 8, 9, 10, 11, 12, 13] };      // how a pattern of sixteen is worn by a bar of another length
+
+// ---------- what a track knows before its first bar: its chords, its versions of the theme, its players
+function prep(al, t) {
+  if (t.C) return t.C;
+  const N = t.n, sc = t.mode.sc, g = t.g, C = t.C = { al, t, N, sc, sw: g.swing, map: SLOT[N] };
+  C.pos = (b, s) => {                              // seconds from the start of the track, with the swing folded in
+    while (s >= N) { s -= N; b++; } while (s < 0 && b > 0) { s += N; b--; }
+    const d = t.d[clamp(b, 0, t.bars - 1)], at = b < t.bars ? t.barT[b] : t.len + (b - t.bars) * N * d, k = Math.floor(s / 2) * 2, x = s - k;
+    return at + d * (k + (x < 1 ? x * (1 + C.sw) : 1 + C.sw + (x - 1) * (1 - C.sw)));
+  };
+  // versions of the theme, each { bars, at: [events of bar 0, ...] }, fitted to this track's bar length
+  const T = al.theme, line = (bars, ev, o = {}) => { const at = Array.from({ length: bars }, () => []); for (const e of ev) { const b = Math.floor(e.s / 16); if (b < 0 || b >= bars) continue; const s = Math.min(N - 1, Math.round((e.s % 16) * N / 16)); if (!at[b].some(x => x.s === s)) at[b].push({ ...e, s, len: Math.max(1, e.len * N / 16) }); } at.forEach(a => a.sort((x, y) => x.s - y.s)); return { bars, at, m: 1, ...o }; };
+  const src = T.line.ev, r = rng(t.key('theme'), 'versions', t.i), a0 = src[0].idx, mutate = al.c.mutate, stretch = k => src.map(e => ({ ...e, s: e.s * k, len: e.len * k, strong: true }));
+  const invert = ev => { const o = ev.map(e => ({ ...e, idx: 2 * a0 - e.idx })), mean = sum(o.map(e => e.idx)) / o.length, up = mean < 0 ? 7 : mean > 9 ? -7 : 0; return o.map(e => ({ ...e, idx: e.idx + up })); };
+  const adorn = ev => ev.flatMap((e, i) => { const nx = ev[i + 1]; if (e.len >= 4 && nx && r.chance(mutate * 0.35)) { const k = e.len >= 6 ? 4 : 2, w = Math.sign(nx.idx - e.idx) || r.pick([1, -1]); return [{ ...e, len: k }, { ...e, s: e.s + k, len: e.len - k, idx: nx.idx - w, strong: false, vel: 0.72 }]; } return [e]; });
+  const shards = () => { const o = []; for (let k = 0; k < 4; k++) { const from = r.int(6), part = src.filter(e => e.s >= from * 16 && e.s < from * 16 + 16), up = r.pick([0, 7, 0, -7, 14]); part.forEach((e, i) => { if (r.chance(0.85)) o.push({ ...e, s: k * 32 + e.s - from * 16, idx: e.idx + (r.chance(0.35) ? 7 : 0) + up, len: Math.min(e.len, 3) }); }); if (r.chance(0.6)) part.slice(0, 3).forEach(e => o.push({ ...e, s: k * 32 + 16 + e.s - from * 16 + r.pick([0, 2, 4]), idx: e.idx + up + r.pick([0, 7, -7]), len: 1.5, vel: 0.7 })); } return o; };
+  const make = {
+    theme: () => line(8, src), full: () => line(8, t.i > 1 ? adorn(src) : src), inverted: () => line(8, invert(src)), retro: () => line(8, src.map(e => ({ ...e, s: Math.max(0, 128 - e.s - e.len) })).sort((a, b) => a.s - b.s)),
+    slow2: () => line(16, stretch(2)), slow4: () => line(32, stretch(4)), germ: () => line(4, [...T.germ, ...T.germ.map(e => ({ ...e, s: e.s + 32, vel: e.vel * 0.7 }))].filter(e => e.s < 64)), shards: () => line(8, shards()), shadow: () => line(8, T.shadow.ev, { m: 2 }), slowShadow: () => line(32, T.shadow.ev.map(e => ({ ...e, s: e.s * 4, len: e.len * 4 })), { m: 2 }),
+    hook: () => {                                  // a figure of the track's own: the theme's rhythm, turned, on the notes of whatever chord is there
+      const q = rng(t.key('theme'), 'hook', t.i), cell = T.cell.map(s => s % 16), turn = q.pick([0, 2, 4, 6, 8, 3]), rot = [...new Set(cell.map(s => (s + turn) % 16))].sort((a, b) => a - b), extra = q.pick(CELLS.filter(c => c[c.length - 1] < 16 && Math.abs(c.length - 4) < 2)), tones = q.pick([[0, 2, 4, 2, 7, 4], [4, 2, 0, 4, 7, 2], [7, 4, 2, 0, 2, 4], [0, 0, 2, 4, 0, 7], [0, 4, 3, 2, 4, 0], [2, 4, 7, 9, 7, 4]]);
+      const bar = (c, k, off) => c.map((s, i) => ({ s: k * 16 + s, len: Math.min(6, (c[i + 1] ?? 16) - s), idx: tones[(i + off) % tones.length], rel: 1, vel: s % 4 ? 0.85 : 1, strong: true }));
+      return line(4, [...bar(rot, 0, 0), ...bar(q.chance(0.5) ? extra : rot, 1, 1), ...bar(rot, 2, 0), ...bar(extra, 3, 2)], { m: 0 });
+    },
+  }, made = {};
+  C.line = k => made[k] || (made[k] = make[k]());
+  // chords that carry the version of the theme this track will show
+  const q = rng(t.key('harmony'), 'chords'), hr = g.hr, stat = t.mode.alien ? 2 : 1, slots = Math.min(t.mode.alien ? 4 : 8, hr < 0.8 ? 1 : hr < 1.6 ? q.pick([1, 2]) : hr < 3 ? 2 : hr < 6.2 ? 4 : 8);
+  const heard = { inverted: 'inverted', retro: 'retro' }[t.treat], carrier = heard ? { bars: 8, ev: heard === 'inverted' ? invert(src) : src.map(e => ({ ...e, s: Math.max(0, 128 - e.s - e.len) })) } : t.treat === 'slow' || t.treat === 'bells' ? { bars: 8, ev: stretch(4).filter(e => e.s < 128) } : T.line;
+  if (slots === 1) { C.A = Array(8).fill({ deg: 0, maj: false }); C.B = q.chance(0.5) ? C.A : eight(progressions(q, carrier, sc, 2, { light: t.l })[0].ch, 2); }
+  else { const P = progressions(q, carrier, sc, slots, { light: t.l }), i = Math.floor(q.next() ** 2 * Math.min(8, P.length)), b = P.find(p => p.ch[0].deg !== P[i].ch[0].deg) || P[Math.min(P.length - 1, i + 1)]; C.A = eight(P[i].ch, slots); C.B = eight(b.ch, slots); }
+  C.slots = slots; C.tense = tension(sc); C.midi = 57; C.lift = 0;
+  const under = q.pick([3, 5]), pull = q.pick([1, 3, 5].filter(x => x !== under)); C.climb = [{ deg: 0, maj: false }, { deg: under, maj: false }, { deg: pull, maj: false }, C.tense];
+  C.root = () => t.root + (C.lift || 0);
+  // who plays: an instrument from each parent style, and how far between the two the crossbreed stands
+  const { a, b, t0, t1 } = t.sty, x = clamp((t0 + t1) / 2, 0, 1), hy = al.c.hybrid;
+  const cast = (kind, key) => { const z = rng(t.key('sound'), 'cast', key || kind), A = z.weigh(STYLES[a].c[kind]), B = z.weigh(STYLES[b].c[kind]); if (A === B) return { a: A, b: A, x: 0 }; const pure = z.next() < x ? 1 : 0; return { a: A, b: B, x: clamp(lerp(pure, lerp(x, 0.5, 0.35), ramp(hy + z.R(-0.35, 0.35), 0.25, 0.85)), 0, 1) }; };
+  C.cast = { lead: cast('lead'), lead2: cast('lead', 'lead2'), soft: cast('soft'), chord: cast('chord'), pad: cast('pads'), arp: cast('arps'), bass: cast('bass'), tex: cast('tex'), tex2: cast('tex', 'tex2') };
+  return C;
+}
+
+// ---------- which layers play in which bars. Every layer has an intensity at which it joins, lower if the style leans on it
+const LAYER = {
+  kick: [0.28, g => g.kick], hat: [0.36, g => g.hat], snare: [0.46, g => g.snl], open: [0.6, g => g.hat], ride: [0.86, g => g.ride * 1.4], shaker: [0.6, g => g.shk < 0.12 ? 0 : g.shk * 1.25], perc: [0.44, g => g.prc], brk: [0.46, g => g.brk], crush: [0.6, g => g.crs],
+  bass: [0.38, g => g.bas], acid: [0.42, g => g.acd], acid2: [0.88, g => g.acd * 0.9], chord: [0.46, g => g.chd], pad: [0.36, g => g.pad], arp: [0.5, g => g.arp], vox: [0.58, g => g.vox],
+};
+const DRUMMY = ['kick', 'hat', 'snare', 'open', 'ride', 'shaker', 'perc', 'brk', 'crush'];
+function arrange(C) {
+  const { t, al } = C, g = t.g, r = rng(t.key('shape'), 'layers'), th = {}, keys = Object.keys(LAYER);
+  for (const k of keys) { const [base, f] = LAYER[k], x = f(g); th[k] = x < 0.1 ? 9 : base - 0.34 * (x - 0.55) + (x < 0.25 ? 0.12 : 0) + r.R(-0.07, 0.07); }
+  if (t.treat === 'arp') th.arp = Math.min(th.arp, 0.35); if (t.treat === 'acid') th.acid = Math.min(th.acid, 0.35); if (t.treat === 'bass') th.bass = Math.min(th.bass, 0.3); if (t.treat === 'drums' || t.treat === 'ghost') th.perc = Math.min(th.perc, 0.35);
+  C.th = th; const quiet = t.secs.some(s => s.k === 'drift');
+  let prev = new Set();
+  t.secs.forEach((S, i) => {
+    const z = rng(t.key('shape'), 'sec', i), nx = t.secs[i + 1], pv = t.secs[i - 1], I = S.I * (0.72 + 0.46 * g.lay), B = S.bars, lay = S.lay = {}, on = (k, from = 0, to = B, v = 1) => { lay[k] = { from, to, v }; }, want = q => keys.filter(k => th[k] <= q), u = B >= 12 ? 4 : B >= 6 ? 2 : 1;
+    S.i = i; S.f0 = S.at / t.bars; S.next = nx ? nx.k : ''; S.prev = pv ? pv.k : ''; S.chords = S.k === 'drop' || S.k === 'chorus' || S.k === 'drift' && (S.face === 'chords' || S.face === 'all' || S.face === 'arp') ? 'B' : 'A';
+    if (S.k === 'intro' || S.k === 'outro') {
+      const other = S.k === 'intro' ? nx : pv, pool = want(Math.max(0.5, Math.min(0.66, (other ? other.I : 0.5) + 0.06))).filter(k => !['ride', 'vox', 'open', 'acid2', 'crush'].includes(k)), mix = S.k === 'intro' ? i === 0 && t.i > 0 && al.tracks[t.i - 1].link.k === 'mix' : t.link.k === 'mix';
+      const first = mix ? ['kick', 'hat', 'perc', 'shaker'] : S.k === 'intro' ? z.pick([['pad', 'arp', 'hat'], ['kick', 'hat', 'perc'], ['arp', 'pad', 'perc'], ['perc', 'hat', 'pad'], ['bass', 'pad', 'kick'], ['chord', 'pad', 'hat'], ['brk', 'pad', 'arp'], ['acid', 'kick', 'hat']]) : z.pick([['pad', 'arp', 'chord'], ['chord', 'pad', 'hat'], ['arp', 'pad', 'perc'], ['bass', 'pad', 'hat']]);
+      const ord = [...first.filter(k => pool.includes(k)), ...z.shuffle(pool.filter(k => !first.includes(k)))], steps = Math.max(1, Math.floor(B / u)), per = Math.max(1, Math.ceil(ord.length / steps));
+      const stay = S.k === 'intro' ? (t.i ? 1 : 0) : t.i < al.tracks.length - 1 ? 2 : 0;      // the album may begin and end with one instrument alone. In between, two tracks must not both be thin where they meet
+      ord.forEach((k, j) => { const at = Math.min(B - u, Math.floor(Math.max(0, j - stay) / per) * u); if (S.k === 'intro') on(k, at); else on(k, 0, Math.max(u, B - at)); });
+    } else if (S.k === 'break') {
+      const w = { song: 0.5 + g.pad * 0.6 + g.led * 0.5, arp: g.arp * 1.1, dub: g.dly * g.chd * 1.6, half: ramp(g.drp, 0.2, 0.9) * 0.5, machine: g.crs * 0.9, solo: 0.25 + 0.4 * al.c.hush, voice: g.vox * 0.7, skins: g.prc > 0.7 ? 0.9 * (1 - g.prk) : 0, acid: g.acd * 0.8 };
+      const kind = S.kind = z.weigh(w, 1.6), hush = al.c.hush; if (th.pad < 9) on('pad', kind === 'solo' ? B / 2 : 0); else if (th.chord < 9) on('chord', 0, B, 0.8);
+      if (kind === 'arp' && th.arp < 9) on('arp', 0, B, 0.8); else if (z.chance(0.5 * g.arp + 0.2)) on('arp', B / 2, B, 0.7);
+      if (kind === 'dub') on('chord', 0, B, 0.8); if (kind === 'skins') { on('perc'); on('shaker', B / 2); } if (kind === 'machine') on('crush', 0, B, 0.7); if (kind === 'voice') on('vox'); if (kind === 'acid') on('acid', 0, B, 0.8);
+      if (kind === 'half') { S.half = true; on('hat', B / 2, B, 0.6); } else if (z.chance(0.45 * (1.2 - hush)) && th.shaker < 9) on('shaker', B / 2, B, 0.6); if (hush < 0.35 && th.bass < 9) on('bass', B / 2, B, 0.6); if (S.I > 0.24 && z.chance(0.3) && th.perc < 9) on('perc', B / 2, B, 0.6); S.must = !Object.keys(lay).some(k => lay[k].from === 0);
+    } else if (S.k === 'void') { const o = want(0.7).filter(k => !['open', 'ride', 'snare'].includes(k)), k = S.glass ? 'pad' : o.length ? z.pick(o) : 'pad'; S.solo = z.chance(0.55); on(k, 0, B, 0.75); if (S.solo && th.pad < 9) on('pad', 0, B, 0.5); }
+    else if (S.k === 'drift') {                      // no beat to carry it, so each section leans on something else
+      const F = S.face, lean = { chords: ['chord'], arp: ['arp'], low: ['bass', 'kick', 'perc'], bells: ['vox'], all: ['arp', 'chord', 'bass', 'vox', 'perc'], tune: ['bass'], bare: [] }[F] || [];
+      for (const k of want(F === 'bare' ? 0.25 : Math.max(0.3, I))) if (lean.includes(k) || k === 'pad' || k === 'bass' || z.chance(F === 'bare' ? 0.15 : 0.45)) on(k, prev.has(k) ? 0 : z.pick([0, u, B / 2 | 0]), B, DRUMMY.includes(k) ? 0.7 : 1);
+      for (const k of lean) if (th[k] < 9 && !lay[k]) on(k, 0, B, DRUMMY.includes(k) ? 0.6 : 0.85); if (th.pad < 9) on('pad', 0, B, F === 'chords' && lay.chord ? 0.6 : 1);
+    }
+    else if (S.k === 'build') { if (th.pad < 9) on('pad'); on('kick'); S.gap = Math.round((z.pick([4, 6, 8, 8]) + (S.amt > 0.9 && z.chance(0.3) ? 8 : 0)) * C.N / 16 / 2) * 2; const hooks = { theme: 0.4 + g.led * 0.6, acid: g.acd * 1.3, gate: g.chd * g.pmp, arp: g.arp * 0.8, pulse: g.bas * 0.6 }; const h1 = z.weigh(hooks, 1.4); delete hooks[h1]; S.hooks = [h1, z.weigh(hooks, 1.4)]; S.roll = z.pick(['snare', 'clap', 'both', 'both']); S.riser = z.pick(['octave', 'fifth', 'shepard', 'siren']); S.pick = z.pick(['run', 'fill', 'voice', 'hush', 'fill', 'kick']); S.steps = 'pulse'; }
+    else {                                         // grooves, verses, choruses, drops: whatever the intensity calls for, new things arriving one at a time
+      const least = S.k === 'groove' || S.k === 'verse' ? 2 + Math.min(3, t.secs.slice(0, i).filter(s => s.k === S.k).length) : 4;      // a quiet track is a small band, not an empty room
+      let set = want(S.k === 'drop' || S.k === 'chorus' ? Math.max(0.78, I) : I); if (set.length < least) set = keys.filter(k => th[k] < 9).sort((a, b) => th[a] - th[b]).slice(0, least); const fresh = set.filter(k => !prev.has(k)); const slotsN = Math.max(1, Math.floor(B / u)); let j = 0;
+      for (const k of set) { if (S.k === 'groove' && t.form !== 'club' && !['kick', 'bass'].includes(k) && prev.has(k) && set.length > 5 && z.chance(0.16)) continue; const late = fresh.includes(k) && (S.k === 'groove' || S.k === 'verse') && !(S.prev === 'break' || S.prev === 'void') ? Math.min(slotsN - 1, j++) * u : 0; on(k, Math.min(B - u, late)); }
+      if (S.k === 'groove' && B >= 16 && lay.kick && z.chance(0.22)) lay.kick.hole = [B / 2 - 2, B / 2];                       // the floor drops out for two bars
+      if (S.second && lay.ride === undefined && th.ride < 9) on('ride');
+    }
+    if (S.cutup) for (const k in lay) lay[k].from = 0;
+    prev = new Set(Object.keys(lay).filter(k => lay[k].to >= B));
+    const e = S.I; S.open = { intro: [0.32, 0.6], outro: [0.95, 0.35], break: [0.4, 0.95], build: [0.4, 2.6], void: [0.35, 0.45], drift: [0.35 + 0.35 * e, 0.4 + 0.55 * e], groove: [0.42 + 0.4 * e, 0.5 + 0.6 * e], verse: [0.55, 0.8], chorus: [0.95, 1.15], drop: S.second ? [1.05, 1.35] : [0.9, 1.15] }[S.k];
+  });
+}
+const has = (S, k, b) => { const L = S.lay[k]; return L && b >= L.from && b < L.to && !(L.hole && b >= L.hole[0] && b < L.hole[1]) ? L.v : 0; };
+
+// ---------- the score
+function compose(al, t) {
+  if (t.ev) return t;
+  for (let i = 0; i < t.i; i++) if (t.idea === 'memory') prep(al, al.tracks[i]);
+  const C = prep(al, t), { N, sc } = C, c = al.c, ev = C.ev = [], lanes = t.lanes = { hp: [], lp: [], gain: [], width: [], hall: [], dfb: [] }, human = c.human, jit = rng(t.key('detail'), 'human'), idea = t.idea;
+  arrange(C);
+  const put = C.put = (p, b, s, l, n, v, x) => { if (!(v > 0.012) || b >= t.bars) return null; if (n > 98) n = 86 + (n - 86) % 12; const w = (jit.next() - 0.5) * human, e = { p, b, s, l, t: 0, d: 0, n, v: v * (1 + w * 0.3), o: 1, ...x }; e.t = Math.max(0, C.pos(b, s) + (e.late || 0) + (jit.next() - 0.5) * human * 0.011); e.d = Math.max(0.02, C.pos(b, s + l) - C.pos(b, s)); ev.push(e); return e; };
+  const lane = C.lane = (k, b, s, v, kind = 0) => lanes[k].push([C.pos(b, s), v, kind]);
+  const chordOf = C.chordOf = (S, k) => { if (S.k === 'build') { const q = Math.min(3, Math.floor(4 * k / S.bars)); return C.climb[S.bars >= 4 ? q : 3]; } const P = S.chords === 'B' ? C.B : C.A; return P[mod(k, 8)]; };
+  const groove = C.groove = rng(t.key('groove'), 'kit'), thr = {}; for (const k of ALBUM.LANES) { const z = rng(t.key('groove'), 'thr', k); thr[k] = Array.from({ length: 32 }, () => z.R(0.12, 0.88)); }
+  const M = b => t.at(t.bars > 1 ? b / (t.bars - 1) : 0.5);
+  const pat = C.pat = (m, k, b, s, z) => { const q = (b % 2) * 16 + C.map[s], P = m.p[k], p = P.on[q]; if (p < 0.03) return 0; const x = p > 0.97 ? 1 : p + c.dens * (p > 0.45 ? 0.3 : 0.16), y = p < 0.42 ? lerp(thr[k][q], z.next(), 0.55) : thr[k][q] + z.R(-0.07, 0.07); if (p > 0.97 && c.dens < 0 && q % 4 && thr[k][q] < -c.dens * 0.45) return 0; return x > y ? P.vel[q] : 0; };
+
+  // the root of the bass, chord tones, voicings
+  const bassNote = ch => fold(C.root() + semi(sc, idea === 'pedal' ? 0 : ch.deg, ch), t.bassLow || 28), home = () => fold(C.root(), 57);
+  const voicing = (ch, ext, center, rootless) => {
+    let idx = ext < 0.5 ? [0, 4] : ext < 1.45 ? [0, 2, 4] : ext < 2.4 ? [0, 2, 4, 6] : ext < 3.3 ? [0, 2, 4, 6, 8] : [0, 2, 4, 6, 8, 10]; const at = i => semi(sc, ch.deg + i, ch) - semi(sc, ch.deg, ch), clash = (x, y) => { const d = mod(x - y, 12); return d > 0.4 && d < 1.45; };
+    idx = idx.filter(i => i < 8 || !idx.some(j => j < 8 && clash(at(i), at(j)))); const root = fold(C.root() + semi(sc, ch.deg, ch), center - 6), bare = rootless && idx.length > 3;
+    const o = idx.map(i => fold(C.root() + semi(sc, ch.deg + i, ch), center - 6)).sort((a, b) => a - b).filter((x, i, a) => !i || x - a[i - 1] > 0.3);
+    if (o.length > 3 && o[1] - o[0] < 2.5 && o[1] - o[0] > 1.45) { o[1] += 12; o.sort((a, b) => a - b); }
+    for (let g = 0; g < 4; g++) { const i = o.findIndex((x, i) => i + 1 < o.length && o[i + 1] - x > 0.4 && o[i + 1] - x < 1.45); if (i < 0) break; o[i] += 12; o.sort((a, b) => a - b); }      // two neighbours a semitone apart grind; with the lower one an octave up, the same chord opens
+    return bare ? o.filter(x => Math.abs(mod(x - root + 6, 12) - 6) > 0.3) : o;
+  };
+  C.mid = (S, f) => S.k === 'drop' ? 63 : S.k === 'break' && f > 0.5 ? 64 : 61;      // chords and pads are laid out around the same note, so that they double each other instead of rubbing
+  Object.assign(C, { bassNote, home, voicing, M });
+  // a tune's note on its way to a pitch: strong notes that would grind against the chord step aside, everything else is left alone
+  const pitch = C.pitch = (e, ch, shift = 0) => {
+    if (e.semi !== undefined) return home() + semi(sc, ch.deg > 3 ? ch.deg - 7 : ch.deg, ch) + e.semi + 2 * shift;
+    let i = e.idx + shift; if (e.rel) i += ch.deg > 3 ? ch.deg - 7 : ch.deg;
+    else if (e.strong && !inChord(i, ch)) { const x = semi(sc, i, ch), hard = [0, 2, 4].some(k => { const d = mod(x - semi(sc, ch.deg + k, ch), 12); return d > 0.4 && d < 1.45 || d > 10.55 && d < 11.6; }); if (hard) i = inChord(i - 1, ch) ? i - 1 : inChord(i + 1, ch) ? i + 1 : i; }
+    return home() + semi(sc, i, ch);
+  };
+  const sing = C.sing = (p, b, e, ch, v, x = {}) => { const { shift = 0, oct = 0, gate = 1, from = 0, ...o } = x; return put(p, b, e.s + from, Math.max(0.5, e.len * (e.len > 3 ? 0.94 : 0.8) * gate), pitch(e, ch, shift) + 12 * oct, v * (e.vel || 1), { m: C.mark, ...o }); };
+  const play = C.play = (p, L, k, b, ch, v, x) => { C.mark = L.m; const at = mod(Math.floor(k), L.bars), bar = L.at[at]; for (const e of bar) if (!(x && x.only) || x.only(e, at)) { const { only, ...o } = x || {}; sing(p, b, e, ch, v, o); } C.mark = 0; };
+
+  t.secs.forEach((S, i) => {
+    C.lift = S.lift || 0; if (S.back) return;
+    enter(C, S, t.secs[i - 1], t.secs[i + 1]);
+    for (let k = 0; k < S.bars; k++) {
+      const b = S.at + k, m = M(b), f = (k + 0.5) / S.bars, ch = chordOf(S, k), Q = { S, k, b, m, g: m.g, f, ch, open: lerp(S.open[0], S.open[1], f), z: rng(t.key('detail'), 'bar', b), last: k === S.bars - 1 };
+      if (S.k === 'build') { build(C, Q); continue; }
+      drums(C, Q); if (has(S, 'bass', k)) bass(C, Q); if (has(S, 'acid', k)) acid(C, Q, 1); if (has(S, 'acid2', k)) acid(C, Q, 2); if (has(S, 'chord', k)) chords(C, Q); if (has(S, 'pad', k)) pads(C, Q); if (has(S, 'arp', k)) arps(C, Q); if (has(S, 'vox', k)) vox(C, Q);
+      tune(C, Q);
+    }
+  });
+  C.lift = 0;
+  if (IDEA[idea]) IDEA[idea](C);
+  textures(C); handover(C);
+  finish(C);
+  return t;
+}
+
+// ---------- drums
+function drums(C, Q) {
+  const { t, N, put, pat } = C, { S, k, b, m, g, z, f } = Q, al = C.al, gz = rng(t.key('groove'), 'bar', b % 2), drop = S.k === 'drop' || S.k === 'chorus', D = C.D || (C.D = drumTraits(C)), neg = t.idea === 'negative' && !['intro', 'outro'].includes(S.k) ? new Set((C.line('theme').at[k % 8] || []).map(e => e.s)) : null;
+  const left = S.bars - 1 - k, phrase = k % 8 === 7 || left === 0, fz = z.next(), wantFill = S.k !== 'break' && S.k !== 'void' && has(S, 'snare', k) && (left === 0 ? S.next !== 'build' && fz < 0.35 + g.fil * 0.6 : phrase ? fz < 0.25 + g.fil * 0.55 : k % 4 === 3 && fz < g.fil * 0.35), fill = wantFill ? pickFill(C, Q) : null, from = fill ? N - fill.steps : 99;
+  const late = g.lag * 0.024, on = { kick: has(S, 'kick', k), snare: has(S, 'snare', k), hat: has(S, 'hat', k), open: has(S, 'open', k), ride: has(S, 'ride', k), shaker: has(S, 'shaker', k), perc: has(S, 'perc', k), brk: has(S, 'brk', k), crush: has(S, 'crush', k) };
+  if (S.half && k >= 2) { put('kick', b, 0, 2, null, 0.6 * g.kick); if (k % 2) put('kick', b, Math.min(N - 2, 10), 2, null, 0.45 * g.kick); put('snare', b, 8, 2, null, 0.42 * g.snl, { hall: 0.35 }); }
+  if (!Object.values(on).some(x => x) && !fill) return;
+  const auto = t.idea === 'automaton' ? automaton(C, b) : null, thin = S.k === 'outro' ? 0.85 : 1;
+  for (let s = 0; s < N; s++) {
+    if (neg && neg.has(s)) continue; const inFill = s >= from, acc = s % 4 === 0 ? 1 : s % 2 === 0 ? 0.86 : 0.7;
+    if (on.kick && !(inFill && fill.mute)) { const v = pat(m, 'K', b, s, z); if (v) put('kick', b, s, 1, null, v * g.kick * on.kick * thin, { late: 0 }); else if (!inFill && g.kdrv > 0.4 && g.brk < 0.3 && s % 4 === 3 && z.chance(0.03)) put('kick', b, s, 1, null, 0.3 * g.kick, { soft: 1 }); }
+    if (on.snare && !(inFill && fill.mute)) { const v = pat(m, 'S', b, s, z) * on.snare * thin; if (v) { snare(C, b, s, v * g.snl * (drop ? 1 : 0.86), g, { late: late * 0.7 }); } else if (g.gho > 0.05 && s % 2 && z.chance(g.gho * 0.2)) put('snare', b, s, 1, null, g.snl * z.R(0.1, 0.24), { late, r: z.R(0.96, 1.04) }); }
+    if (on.hat && !inFill) {
+      let v = auto ? (auto[s] ? acc : 0) : pat(m, 'H', b, s, z); if (!v && !auto && C.al.c.dens > 0 && s % 2 && z.chance(C.al.c.dens * 0.4)) v = 0.4;
+      if (v) { const vv = v * g.hat * on.hat * acc * z.R(0.8, 1.05) * 0.8, w = Math.sin(s * 0.9 + b) * 0.45 * g.wid; if (z.chance((g.stu * 0.13 + (g.hdec < 0.16 ? 0.06 : 0)) * (drop ? 1.3 : 0.8))) { const n = z.pick([2, 2, 3, 4]); for (let j = 0; j < n; j++) put('hat', b, s + j / n, 0.4, null, vv * lerp(0.55, 1, j / n), { pan: w, r: D.hr * (1 + j * z.pick([0, 0.03, -0.03])), late: late * 0.6 }); } else put('hat', b, s, 0.8, null, vv, { pan: w, r: D.hr * z.R(0.97, 1.03), k: v > 0.85 && z.chance(0.3) ? 1 : 0, late: late * 0.6 }); }
+    }
+    if (on.open && !inFill) { const v = pat(m, 'O', b, s, z); if (v) put('open', b, s, 2, null, v * g.hat * on.open * 0.8 * (drop ? 1 : 0.75), { pan: 0.1 }); }
+    if (on.ride && !inFill && (g.ride > 0.45 || S.second && k >= S.bars / 2 ? s % 2 === 0 : s % 4 === 2)) put('ride', b, s, 2, null, (0.24 + 0.3 * g.ride) * (s % 4 === 2 ? 1 : 0.7), { pan: 0.35 * g.wid });
+    if (on.shaker && !inFill) put('shaker', b, s, 1, null, [0.5, 0.24, 0.62, 0.3][s % 4] * (0.35 + 0.65 * g.shk) * on.shaker, { pan: -0.4 * g.wid, late: late * 0.5 });
+    if (on.perc && !inFill) {
+      const v = pat(m, 'P', b, s, z); if (v && !D.tuned) { const q = (b % 2) * 16 + C.map[s], w = D.voice[q]; put('perc', b, s, 1, null, v * g.prc * on.perc * 0.62 * z.R(0.8, 1.08), { k: w, pan: D.pan[w] * g.wid, r: D.rate[w] * D.bend[q], dly: D.wet[w] * g.dly }); }
+      for (const L of D.loops) if (g.prc + g.stu * 0.3 > L.need && L.hits.has((b * N + s) % L.len)) put('perc', b, s, 1, null, 0.42 * g.prc * on.perc * z.R(0.75, 1.1), { k: L.k, pan: L.pan * g.wid, r: L.r, dly: L.k > 1 ? 0.3 * g.dly : 0 });
+    }
+    if (on.crush && !inFill) for (const [j, L] of D.dirt.entries()) if (L.hits.has((b * N + s) % L.len) && !(j === 2 && b % 4 < 2)) put('dirt', b, s, 1, null, (0.3 + 0.34 * Math.min(1, g.crs)) * z.R(0.75, 1.1) * on.crush, { k: j, r: L.r, pan: L.pan, dly: j === 2 ? 0.25 : 0 });
+  }
+  if (on.brk && g.brk > 0.12) breaks(C, Q, from, on.brk);
+  if (fill) fill.play(C, Q, from);
+}
+function snare(C, b, s, v, g, x) { const w = g.snr; if (w < 0.8) C.put('clap', b, s, 2, null, v * Math.sqrt(1 - w) * 0.9, x); if (w > 0.2) C.put('snare', b, s, 2, null, v * Math.sqrt(w), x); }
+const euclid = (n, len, rot = 0) => { const o = new Set(); for (let i = 0; i < n; i++) o.add((Math.floor(i * len / n) + rot) % len); return o; };
+function drumTraits(C) {                           // the habits of this track's drummer
+  const { t, N, al } = C, z = rng(t.key('groove'), 'traits'), g = t.g, poly = al.c.poly, D = { hr: z.R(0.9, 1.12), pan: [-0.35, 0.4, -0.6, 0.6], rate: range(4).map(() => z.R(0.82, 1.25)), wet: [0, 0.15, 0.4, 0.25], voice: Array.from({ length: 32 }, () => z.pick([0, 0, 1, 1, 2, 3])), bend: Array.from({ length: 32 }, () => z.chance(0.25) ? z.R(0.8, 1.3) : 1), loops: [], dirt: [] };
+  for (let i = 16; i < 32; i++) if (z.chance(0.75)) { D.voice[i] = D.voice[i - 16]; D.bend[i] = D.bend[i - 16]; }
+  const lens = t.idea === 'cross' ? [3, 5, 7] : z.chance(poly) ? [z.pick([5, 7, 9, 11, 13]), z.pick([3, 6, 7, 10, 15])] : [N, 2 * N];
+  lens.forEach((len, i) => D.loops.push({ len, hits: euclid(Math.max(1, t.idea === 'cross' ? 1 : Math.round(len * z.R(0.14, 0.32))), len, z.int(len)), k: [2, 3, 1][i % 3], r: z.R(0.75, 1.4), pan: z.R(-0.8, 0.8), need: t.idea === 'cross' ? 0 : 0.35 + 0.25 * i + z.R(-0.1, 0.1) }));
+  const cells = [[0, 3, 6, 10], [2, 7, 10, 15], [0, 6, 8, 14], [3, 11, 14], [4, 7, 12, 15], [2, 5, 10, 13]]; for (let j = 0; j < 3; j++) { const len = z.chance(poly * 0.6) ? z.pick([6, 12, 14, 24]) : j === 2 ? 2 * N : N; D.dirt.push({ len, hits: new Set(z.pick(cells).map(x => x % len)), r: z.R(0.7, 1.4), pan: z.R(-0.6, 0.6) }); }
+  D.tuned = t.treat === 'drums'; return D;
+}
+// a rock drummer's two bars, cut into quarters of a bar and glued back together. 0 kick, 1 snare, 2 ghost, 3 hat, 4 open hat
+const BREAKS = ['0.3.13.2.20313.2', '0.0313.2.2003.12', '0.3.1.02.0.31.3.', '0.331302.2031342', '003.1.32.300132.', '0.3.13.0.0.31.24', '03231302320.1323', '0.3213.22.0.1332'].map(s => [...s].map(x => x === '.' ? -1 : +x));
+function breaks(C, Q, stop, lvl) {
+  const { t, N, put } = C, { b, g, z, S } = Q, q = rng(t.key('groove'), 'break'), A = q.pick(BREAKS), B = q.pick(BREAKS), wild = clamp(g.stu * 0.62 + (Q.k % 4 === 3 ? 0.18 : 0), 0, 0.92), src = b % 2 ? B : A;
+  for (let q4 = 0; q4 < N; q4 += 4) {
+    const cut = z.chance(wild), at = cut ? z.pick([0, 4, 8, 12]) : q4 % 16, from = cut && z.chance(0.5) ? z.pick([A, B]) : src, r = cut && z.chance(0.25) ? z.pick([0.75, 1.5, 0.5, 1.26]) : 1, back = cut && z.chance(0.18), stut = cut && z.chance(0.35) ? z.pick([1, 2, 0.5, 4 / 3]) : 0;
+    for (let i = 0; i < 4; i++) {
+      if (q4 + i >= Math.min(N, stop)) break; const h = stut ? from[at] : from[(at + (back ? 3 - i : i)) % 16], step = stut ? stut : 1; if (stut && i > 0) break;
+      const hit = (s, h, v) => { if (h >= 0) put('brk', b, s, 1, null, v * [0.95, 1, 0.32, 0.42, 0.5][h] * Math.min(1, g.brk) * lvl * z.R(0.85, 1.08), { k: h, r }); };
+      if (stut) for (let x = 0; x < 4 && q4 + x < stop; x += step) hit(q4 + x, h < 0 ? 0 : h, 0.7 + 0.3 * x / 4); else hit(q4 + i, h, 1);
+    }
+  }
+}
+const RULES = [30, 90, 110, 150, 45, 105, 73];
+function automaton(C, b) {                         // each bar is the child of the bar before; the first is the rhythm of the theme
+  const { t, N } = C; if (!C.rows) { const z = rng(t.key('groove'), 'automaton'), rule = z.pick(RULES), seed = () => { const a = Array(N).fill(0); for (const s of C.al.theme.cell) a[Math.round((s % 16) * N / 16) % N] = 1; return a; }; let a = seed(); C.rows = []; C.rule = rule; for (let i = 0; i < t.bars; i++) { C.rows.push(a); const n = a.map((_, j) => rule >> (a[mod(j - 1, N)] * 4 + a[j] * 2 + a[(j + 1) % N]) & 1), q = sum(n); a = q === 0 || q > N * 0.72 || i % 16 === 15 ? seed() : n; } }
+  return C.rows[b];
+}
+// the last beats of a phrase
+const FILL = {
+  roll:   { steps: 4, mute: 1, w: g => 1, play(C, Q, a) { for (let i = a; i < C.N; i++) C.put('snare', Q.b, i, 1, null, Q.g.snl * (0.32 + (i - a) * 0.1), { r: 1 + (i - a) * 0.04 }); } },
+  toms:   { steps: 8, w: g => g.prk < 0.6 ? 1 : 0.4, play(C, Q, a) { const th = C.line('germ').at[0]; [0, 3, 6, 7].forEach((s, i) => { const e = th[i % th.length]; C.put('tom', Q.b, a + s, 2, null, 0.62 * Q.g.snl, { r: Math.pow(2, (semi(C.sc, e.idx) % 12) / 12) * 0.95, pan: (i - 1.5) / 3 }); }); } },      // the toms know the theme too
+  kicks:  { steps: 4, mute: 1, w: g => g.kick, play(C, Q, a) { [0, 2, 3].forEach(s => C.put('kick', Q.b, a + s, 1, null, 0.85 * Q.g.kick)); } },
+  stop:   { steps: 4, mute: 1, w: g => 0.7 + g.dly * 0.6, play(C, Q, a) { C.put('clap', Q.b, a, 2, null, 0.6 * Q.g.snl, { hall: 0.7, dly: 0.5 }); } },
+  flam:   { steps: 2, w: g => 0.8, play(C, Q, a) { for (let i = 0; i < 3; i++) C.put('snare', Q.b, a + 1 + i / 3, 0.4, null, Q.g.snl * (0.2 + i * 0.09), { r: 1.1 }); } },
+  zaps:   { steps: 8, w: g => g.prk * 0.8, play(C, Q, a) { [2, 5, 7].forEach((s, i) => C.put('zap', Q.b, a + s, 1, null, 0.3, { r: 0.8 + i * 0.25, dly: 0.4, pan: i % 2 ? 0.5 : -0.5 })); } },
+  hats:   { steps: 8, w: g => g.hat * 0.8, play(C, Q, a) { for (let i = 0; i < 8; i++) C.put(i % 3 ? 'hat' : 'open', Q.b, a + i, 0.8, null, 0.4 * Q.g.hat, { r: 1 + i * 0.03 }); } },
+  gun:    { steps: 4, mute: 1, w: g => ramp(g.hrd, 0.5, 0.9) * 2, play(C, Q, a) { for (let i = 0; i < 8; i++) if (i % 2 === 0 || i > 3) C.put('kick', Q.b, a + i / 2, 0.5, null, 0.8 * Q.g.kick, { r: 1 + i * 0.035, soft: i % 2 }); } },
+  rattle: { steps: 8, mute: 1, w: g => ramp(g.hrd, 0.5, 0.9) * 1.6, play(C, Q, a) { for (let i = 0; i < 8; i++) { if (i % 4 !== 3) C.put('kick', Q.b, a + i, 0.8, null, 0.85 * Q.g.kick, { soft: i % 4 ? 1 : 0 }); C.put('dirt', Q.b, a + i, 0.7, null, 0.36, { k: 2, r: 0.7 + i * 0.1 }); } } },
+  stutter:{ steps: 4, mute: 1, w: g => g.stu * 1.8, play(C, Q, a) { const n = Q.z.pick([6, 8, 12, 16]); for (let i = 0; i < n; i++) C.put(Q.g.snr > 0.4 ? 'snare' : 'clap', Q.b, a + i * 4 / n, 4 / n, null, Q.g.snl * (0.25 + 0.5 * i / n), { r: 1 + (Q.z.R(-0.2, 0.5)) * i / n }); } },
+};
+function pickFill(C, Q) { const g = Q.g, w = {}; for (const k in FILL) if (FILL[k].steps < C.N) w[k] = FILL[k].w(g); return FILL[Q.z.weigh(w)]; }
+
+// ---------- bass
+function bass(C, Q) {
+  const { t, N, put, pat, sc, al } = C, { S, k, b, m, g, z, ch } = Q, q = C.bassCell || (C.bassCell = bassTraits(C)), lvl = has(S, 'bass', k) * g.bas * (S.k === 'drop' || S.k === 'chorus' ? 1 : 0.88), r0 = C.bassNote(ch), on = [];
+  if (t.treat === 'bass' && !['intro', 'outro'].includes(S.k)) {                       // the theme goes underground
+    const bar = C.line('theme').at[k % 8]; C.mark = 1; for (const e of bar) { const n = fold(C.pitch(e, ch), 28) + (e.idx > 8 ? 12 : 0); put('bass', b, e.s, Math.max(0.8, Math.min(e.len, 4) * lerp(0.5, 0.95, g.bln)), n, lvl * e.vel, { o: Q.open, m: 1, w: q.wob[b % 4] }); } C.mark = 0; return;
+  }
+  for (let s = 0; s < N; s++) { const v = pat(m, 'B', b, s, z); if (v) on.push([s, v]); }
+  if (on.length === 1 && on[0][0] === 0 && g.bln > 0.85) { if (k % 8 && C.lastDeg === ch.deg && C.lastB === b - 1) { C.lastB = b; return; } let n = 1; while (k + n < S.bars && n < 8 && C.chordOf(S, k + n).deg === ch.deg && has(S, 'bass', k + n)) n++; put('bass', b, 0, n * N * 0.98, r0, lvl * on[0][1], { o: Q.open, w: q.wob[b % 4] }); C.lastDeg = ch.deg; C.lastB = b; return; }
+  let oct = 0;
+  on.forEach(([s, v], i) => {
+    const nx = i + 1 < on.length ? on[i + 1][0] : N, slot = (b % q.len) * 16 + C.map[s], mv = q.move[slot % 64]; let n = r0, x = 0;
+    if (g.boc > 0.25 && (g.boc > 0.75 ? (s >> 1) % 2 : q.oct[slot % 64] < g.boc)) x = 12; else if (mv.p < g.bml * 0.75 && s !== 0) { n = C.root() + semi(sc, ch.deg + mv.i, ch); n = fold(n, 28) + (mv.i >= 7 ? 12 : 0); if (n - r0 > 9.5) n -= 12; }
+    if (k % 4 === 3 && nx === N && z.chance(0.4 + g.bml * 0.3) && !Q.last) { const c2 = C.chordOf(S, k + 1); if (c2.deg !== ch.deg) n = C.bassNote(c2); }
+    const len = Math.max(0.5, (nx - s) * lerp(0.35, 1, clamp(g.bln, 0, 1))); put('bass', b, s, Math.min(len, 14), n + x, lvl * v, { o: Q.open, sl: C.prevBass !== undefined && z.chance(g.bgl) ? 1 : 0, w: q.wob[(b * 2 + (s >= N / 2 ? 1 : 0)) % 8] }); C.prevBass = n + x;
+  });
+}
+function bassTraits(C) { const z = rng(C.t.key('groove'), 'bass'), move = Array.from({ length: 64 }, () => ({ p: z.next(), i: z.pick([4, 4, 7, 7, 2, 6, -1, 3, 9]) })), half = z.chance(0.6); if (half) for (let i = 32; i < 64; i++) if (z.chance(0.75)) move[i] = move[i - 32]; const w = [z.pick([1, 2, 3]), z.pick([2, 3, 4]), z.pick([1, 2, 4]), z.pick([3, 4, 6, 8])]; return { len: z.pick([2, 4, 4]), move, oct: range(64).map(() => z.next()), wob: [w[0], w[0], w[1], w[0], w[2], w[0], w[1], w[3]] }; }
+
+// ---------- acid: sixteen (or fifteen, or twelve) steps with accents and slides, rewritten a little at a time
+function riff(C, which) {
+  const { t, N, al } = C, g = t.g, z = rng(t.key('groove'), 'acid', which), len = t.idea === 'cross' || z.chance(al.c.poly * 0.4) ? z.pick([12, 14, 15, 10]) : N, o = [], fill = clamp(0.5 + g.acd * 0.32 + z.R(-0.1, 0.1), 0.35, 0.95) * (which === 2 ? 0.7 : 1), pool = z.pick([[0, 0, 0, 7, 0, 4, -1], [0, 0, 7, 7, 6, 0, 3], [0, 0, 1, 0, 7, 0, 5], [0, 2, 0, 4, 0, 7, 6], [0, 0, 0, 0, 7, 1, 14]]);
+  const cell = z.pick([[0, 3, 6, 8, 11, 14], [0, 2, 3, 6, 8, 10, 11], [0, 4, 6, 7, 10, 12], [0, 3, 4, 7, 8, 11, 12, 15]]), th = C.al.theme.germ.filter(e => e.s < 16);
+  for (let i = 0; i < len; i++) { const e = t.treat === 'acid' && th.find(e => Math.round(e.s * N / 16) === i); o.push(e ? { on: 1, i: e.idx, acc: 1, sl: z.chance(0.35), len: 0.7, m: 1 } : { on: i === 0 || cell.includes(i % 16) && z.chance(0.9) || z.chance(fill * 0.7) ? 1 : 0, i: t.treat === 'acid' ? z.pick([0, 0, 0, 7]) : z.pick(pool), acc: z.chance(cell.includes(i % 16) ? 0.4 : 0.14), sl: z.chance(0.24), len: z.pick([0.5, 0.55, 0.75, 0.9]) }); }
+  return o;
+}
+function acid(C, Q, which) {
+  const { t, N, put, sc } = C, { S, k, b, g, z, ch, f } = Q, R = C['riff' + which] || (C['riff' + which] = riff(C, which)), deg = ch.deg > 3 ? ch.deg - 7 : ch.deg;
+  if (k % 8 === 0 && k) { const u = rng(t.key('groove'), 'evolve', which, b); for (let j = 0; j < 2; j++) { const x = u.pick(R); if (x.m) continue; if (u.chance(0.5)) x.i = u.pick([0, 0, 7, 4, 6, 1]); else x.acc = !x.acc; if (u.chance(0.3)) x.sl = !x.sl; } }
+  const wave = 0.5 - 0.5 * Math.cos(TAU * (b + (which === 2 ? 5 : 0)) / 16), open = Q.open * lerp(0.55, 1.5, S.k === 'drop' ? lerp(wave, f, 0.4) : wave), lvl = has(S, 'acid' + (which === 2 ? 2 : ''), k) * (0.5 + 0.5 * Math.min(1, g.acd));
+  for (let s = 0; s < N; s++) {
+    const n = b * N + s, x = R[n % R.length], pv = R[(n + R.length - 1) % R.length], nx = R[(n + 1) % R.length]; if (!x.on) continue;
+    put('acid' + (which === 2 ? 2 : ''), b, s, x.sl && nx.on ? 1.05 : x.len, fold(C.root(), 33) + (which === 2 ? 12 : 0) + semi(sc, x.i + deg, ch), lvl * (x.acc ? 1 : 0.72), { o: open, acc: x.acc ? 1 : 0, sl: pv.on && pv.sl ? 1 : 0, m: x.m || 0 });
+  }
+}
+
+// ---------- chords, pads, arpeggios
+function chords(C, Q) {
+  const { t, N, put, pat, voicing } = C, { S, k, b, m, g, z, ch } = Q, lvl = has(S, 'chord', k) * Math.min(1, g.chd) * 0.9, on = []; for (let s = 0; s < N; s++) { const v = pat(m, 'C', b, s, z); if (v) on.push([s, v]); }
+  if (!on.length && k % 2 === 0) on.push([z.pick([0, 6, 10]) % N, 0.6]);
+  const center = C.mid(S, Q.f), notes = voicing(ch, g.ext, center, S.lay.bass), dub = g.dly > 0.7;
+  if (on.length === 1 && on[0][0] === 0 && g.chl > 0.75) { if (k % 8 && C.chDeg === ch.deg && C.chB === b - 1) { C.chB = b; return; } let n = 1; while (k + n < S.bars && n < 4 && C.chordOf(S, k + n).deg === ch.deg) n++; put('chord', b, 0, n * N * 0.97, notes, lvl * 0.9, { o: Q.open }); C.chDeg = ch.deg; C.chB = b; return; }
+  on.forEach(([s, v], i) => { const nx = i + 1 < on.length ? on[i + 1][0] : N; put('chord', b, s, Math.max(0.6, (nx - s) * clamp(g.chl, 0.08, 1)), notes, lvl * v, { o: Q.open * (dub ? lerp(0.6, 1.5, 0.5 + 0.5 * Math.sin(b * 0.7 + s)) : 1), late: g.lag * 0.02, dly: dub && z.chance(0.35) ? 0.6 : undefined }); });
+}
+function pads(C, Q) {
+  const { t, N, put, voicing } = C, { S, k, b, g, ch } = Q; if (k && C.padB === b - 1 && C.padDeg === ch.deg && k % 8 && !(k === S.lay.pad.from)) { C.padB = b; return; }
+  let n = 1; while (k + n < S.bars && (k + n) % 8 && C.chordOf(S, k + n).deg === ch.deg) n++; C.padB = b; C.padDeg = ch.deg;
+  const calm = S.k === 'break' || S.k === 'drift' || S.k === 'void', v = has(S, 'pad', k) * Math.min(1, g.pad) * (calm ? 1 : S.k === 'drop' ? 0.62 : 0.72), notes = voicing(ch, g.ext, C.mid(S, Q.f));
+  if (t.treat === 'slow') { const e = C.line('slow4').at.slice(mod(b, 32), mod(b, 32) + n).flat()[0]; if (e) notes.push(C.pitch(e, ch) + 12); }
+  let low = C.bassNote(ch) + 24; if (notes.some(x => Math.abs(x - low) > 0.4 && Math.abs(x - low) < 1.45)) low -= 12; put('pad', b, 0, n * N, [low, ...notes], v, { o: Q.open, wet: calm ? 1 : 0.6 });
+}
+const ORDERS = [[0, 1, 2, 3, 2, 1], [0, 1, 2], [0, 2, 1, 3, 2, 4, 3, 1], [3, 2, 1, 0], [0, 3, 1, 4, 2], [0, 0, 3, 0, 2, 4, 0, 5], [0, 2, 4], [5, 3, 4, 2, 3, 1, 2, 0], [0, 4, 1, 5, 2], [0, 1, 4, 3, 2, 5, 4]];
+function arpTraits(C) { const { t, N, al } = C, z = rng(t.key('groove'), 'arp'), g = t.g, ord = z.pick(al.c.poly > 0.5 ? ORDERS : ORDERS.slice(0, 8)), len = z.pick([N, N, N / 2, al.c.poly > 0.4 ? 12 : N, 6]), gate = euclid(Math.max(2, Math.round(len * clamp(0.5 + g.arp * 0.4, 0.4, 1))), len, z.int(3)); return { ord, len, gate, oct: z.pick([0, 0, 1]), acc: z.pick([3, 4, 3, 6, 5]), long: z.pick([0.5, 0.7, 0.9]), clock: t.idea === 'clocks' ? 0.75 : g.arr < 0.7 ? 2 : g.arr > 1.6 ? 0.5 : 1 }; }
+function arps(C, Q) {
+  const { t, N, put, sc } = C, { S, k, b, g, z, ch } = Q, T = C.arpT || (C.arpT = arpTraits(C)), lvl = has(S, 'arp', k) * Math.min(1.1, g.arp) * 0.85, deg = ch.deg > 3 ? ch.deg - 7 : ch.deg, tones = g.ext > 2 ? [0, 2, 4, 6, 7, 9, 11, 13] : [0, 2, 4, 7, 9, 11, 14, 16], tide = t.idea === 'tides' ? 0.45 + 0.55 * Math.sin(TAU * b / 5) : 1;
+  const th = t.treat === 'arp' ? C.line('theme').at[k % 8] : null; let i0 = Math.ceil(b * N / T.clock);
+  for (let i = i0; i * T.clock < (b + 1) * N - 1e-6; i++) {
+    const s = i * T.clock - b * N; let n, v = i % T.acc === 0 ? 1 : 0.7, mk = 0;
+    if (th) { let e = th[0]; for (const x of th) if (x.s <= s + 0.01) e = x; const own = th.some(x => Math.abs(x.s - s) < 0.5); if (!e) continue; n = C.pitch(e, ch) + (own ? 0 : [12, 0, 7, 12, 19][i % 5]); if (!own && !T.gate.has(i % T.len)) continue; v = own ? 1.1 : 0.5; mk = own ? 1 : 0; }
+    else { if (!T.gate.has(i % T.len) && S.k !== 'drift') continue; n = C.home() + semi(sc, deg + tones[T.ord[i % T.ord.length]], ch); }
+    put('arp', b, s, T.long * Math.max(1, T.clock), n + 12 * T.oct, lvl * v * Math.max(0.12, tide), { o: Q.open * lerp(0.7, 1.25, 0.5 + 0.5 * Math.sin(TAU * b / 11)), m: mk, pan: Math.sin(i * 1.7) * 0.35 * g.wid });
+  }
+}
+
+// ---------- chopped voices: a phrase of syllables, sliced to the grid
+function vox(C, Q) {
+  const { t, N, put, sc } = C, { S, k, b, g, z, ch } = Q; if (!C.voxP) { const q = rng(t.key('detail'), 'vox'), bar = d => { const o = []; for (let s = 0; s < 16; s++) if (q.chance(d * ([0.8, 0.35, 0.6, 0.5][s % 4]))) o.push({ s, y: q.int(5), i: q.pick([0, 4, 2, 7, 4, 6]), len: q.pick([1, 2, 1, 3]) }); return o.length ? o : [{ s: 6, y: 0, i: 4, len: 3 }]; }; const d = clamp(0.22 + g.vox * 0.3, 0.2, 0.6); C.voxP = [bar(d), bar(d * 0.4), bar(d), bar(d * 0.8)]; if (q.chance(0.7)) C.voxP[2] = C.voxP[0]; C.voxRest = q.chance(0.5 - g.vox * 0.3); }
+  if (C.voxRest && k % 8 < 4 && S.k !== 'break') return; const deg = ch.deg > 3 ? ch.deg - 7 : ch.deg, lvl = has(S, 'vox', k) * Math.min(1, g.vox) * 0.85;
+  for (const e of C.voxP[k % 4]) { if (e.s >= N) continue; const n = C.home() + semi(sc, deg + e.i, ch), stut = z.chance(g.stu * 0.4) ? z.pick([2, 3, 4]) : 1; for (let j = 0; j < stut; j++) put('vox', b, e.s + j * e.len / stut, e.len / stut * 0.9, n + (j && z.chance(0.2) ? 12 : 0), lvl * (1 - j * 0.12), { y: (e.y + (z.chance(0.12) ? 1 : 0)) % 5, pan: (e.s % 4 - 1.5) * 0.25 * g.wid }); }
+}
+
+// ---------- the tune: how the theme shows itself in this section
+const SOFT = { germ: 'germ', bells: 'slow4', hum: 'theme', bass: 'germ', acid: 'germ', arp: 'theme', full: 'theme', anthem: 'theme', inverted: 'inverted', retro: 'retro', slow: 'slow4', shards: 'shards', shadow: 'theme', duel: 'theme', drums: 'germ', ghost: 'germ' };
+const LOUD = { full: 'full', anthem: 'theme', inverted: 'inverted', retro: 'retro', shards: 'shards', shadow: 'shadow', duel: 'duel', hum: 'theme' };
+function themeFilter(C, Q) {                       // some ideas hold back part of the theme
+  const { t } = C, rep = Math.floor(Q.b / 8), reps = Math.max(1, Math.floor(t.bars / 8)), all = C.al.theme.line.ev.length, x = rep / Math.max(1, reps - 1);
+  if (t.idea === 'accrete' || t.idea === 'erode') { const n = Math.max(1, Math.ceil(all * (t.idea === 'accrete' ? x : 1 - x) * 1.05)), order = C.ord || (C.ord = rng(t.key('theme'), 'order').shuffle(range(all))), L = C.line('theme'); let j = 0; const rank = new Map(); L.at.forEach((bar, bi) => bar.forEach(e => rank.set(bi * 100 + Math.round(e.s), t.idea === 'accrete' ? j++ : order[j++]))); return (e, bi) => (rank.get(bi * 100 + Math.round(e.s)) ?? 0) < n; }
+  return null;
+}
+function tune(C, Q) {
+  const { t, N, al, play } = C, { S, k, b, g, z, ch, f } = Q, c = al.c, pr = c.presence, T = t.treat, quiet = S.k === 'break' || S.k === 'drift' || S.k === 'void', loud = S.k === 'drop' || S.k === 'chorus', only = themeFilter(C, Q) || undefined;
+  if (S.sing === undefined) { const q = rng(t.key('detail'), 'sing', S.i); S.sing = S.face === 'bare' ? q.chance(0.3 * pr) : S.face === 'tune' || S.face === 'all' ? true : quiet ? q.chance(0.35 + 0.65 * pr) || S.k === 'break' && S.kind === 'song' || S.solo : loud ? true : S.k === 'intro' ? q.chance(pr * (t.e < 0.4 ? 0.75 : 0.35)) : S.k === 'outro' ? q.chance(pr * 0.7) : q.chance(pr * (S.k === 'verse' ? 0.9 : 0.55)); S.hush = q.chance(0.5); S.wait = S.must ? 0 : q.pick([0, 0, 4]); if (S.must) S.sing = true; }
+  const soft = SOFT[T], far = { hall: 0.5, o: Q.open }, idea = t.idea; if (!S.sing || idea === 'ringing' && quiet) return;
+  const slow = soft === 'slow4', L = C.line(soft), idx = slow ? b : k, bell = T === 'bells' || S.face === 'bells' ? 'bell' : 'soft';
+  if (T === 'ghost' || T === 'drums') {                                               // the theme as percussion
+    if (S.k !== 'intro' && !(quiet && k < S.bars / 4)) for (const e of C.line('theme').at[k % 8]) { if (T === 'ghost') C.put(g.snr > 0.5 ? 'rim' : 'clap', b, e.s, 1, null, 0.42 * e.vel * (quiet ? 0.7 : 1), { m: 1, dly: 0.35, hall: quiet ? 0.6 : 0.2 }); else C.put('tuned', b, e.s, 2, fold(C.pitch(e, ch), 45) + (e.idx > 7 ? 12 : 0), 0.62 * e.vel, { m: 1, dly: 0.15, hall: quiet ? 0.5 : 0.15 }); }
+    if (T === 'ghost' && !loud) return;
+  }
+  if (S.k === 'intro') { if (f > 0.45 || t.e < 0.35) play('soft', C.line(soft === 'theme' ? 'germ' : soft), idx, b, ch, 0.42, { ...far, only }); return; }
+  if (S.k === 'outro') { if (f < 0.75 || t.e < 0.35) play(bell, C.line(slow ? soft : 'germ'), idx, b, ch, 0.42 * (1.2 - f), { ...far, only }); return; }
+  if (quiet) {
+    const v = S.k === 'void' ? 0.55 : S.k === 'drift' ? 0.36 + 0.4 * S.I : lerp(0.72, 0.92, f), wait = S.k === 'break' && S.kind !== 'solo' ? Math.min(S.wait, S.bars / 4) : S.k === 'drift' && S.i === 0 ? S.bars / 2 : 0; if (k < wait) return; if (S.k === 'void' && !S.solo) return;
+    if (idea === 'hocket') hocket(C, Q, L, idx - wait, v); else play(bell, L, idx - (slow ? 0 : wait), b, ch, v, { ...far, hall: 0.35 + 0.3 * g.vrb, only });
+    if (S.k === 'break' && f > 0.5 && L.m === 1 && !slow && g.led > 0.3 && S.kind !== 'solo') harmony(C, Q, 'lead2', L, k - wait, 0.42, only);
+    if (S.k === 'break' && f > 0.75 && S.next === 'build' && LOUD[T] && LOUD[T] !== 'duel') play('lead', C.line(LOUD[T]), k - wait, b, ch, 0.5 * g.led, { o: 0.35, only });
+    if (T === 'shadow' && S.k === 'break' && f > 0.5) play('lead2', C.line('slowShadow'), b, b, ch, 0.3, { oct: -1, o: 0.4 });
+    return;
+  }
+  if (loud) {
+    const led = Math.min(1.05, g.led), v = led * (S.second ? 1 : 0.94), kind = LOUD[T], own = !kind; if (led < 0.08 && !S.sing) return;
+    if (own || led < 0.2) { if (led > 0.25 && T !== 'arp' && T !== 'acid') play('lead', C.line('hook'), k, b, ch, v * 0.8, { o: Q.open }); else if (T === 'germ' || T === 'bells' || T === 'slow') play(bell, L, idx, b, ch, 0.5, far); if (S.second && led > 0.25) counter(C, Q, 0.4); return; }
+    if (kind === 'duel') { const mine = Math.floor(k / 2) % 2 === 0; if (S.second || mine) play('lead', C.line('theme'), k, b, ch, v, { o: Q.open, only }); if (S.second || !mine) play('lead2', C.line('shadow'), k, b, ch, v * (S.second ? 0.62 : 0.9), { oct: S.second ? -1 : 0, o: Q.open, pan: 0.25 }); return; }
+    const M = C.line(kind), call = kind === 'shadow' && g.hrd > 0.6 && !S.second; if (call && k % 4 < 2) return;
+    if (idea === 'hocket') hocket(C, Q, M, k, v); else play(kind === 'hum' || T === 'hum' ? 'soft' : 'lead', M, k, b, ch, T === 'hum' ? 0.62 : v, { o: Q.open, only });
+    if (T === 'anthem' || S.second && T === 'full') { if (S.second || k >= S.bars / 2) harmony(C, Q, 'lead2', M, k, v * 0.5, only); if (S.second && T === 'anthem') counter(C, Q, 0.45); } else if (S.second && kind !== 'shadow') counter(C, Q, 0.4);
+    return;
+  }
+  // grooves and verses: a glimpse of it, or the track's own figure
+  const main = S.k === 'verse' ? T === 'hum' || T === 'full' || T === 'anthem' || T === 'retro' || T === 'inverted' : false;
+  if (main) { if (k % 8 < 4 || S.hush) play('soft', L, k, b, ch, 0.62, { o: Q.open, hall: 0.25, only }); }
+  else if (S.I > 0.5 && g.led > 0.45 && k >= S.bars / 2 && !['germ', 'bells', 'slow'].includes(T)) play('lead', C.line('hook'), k, b, ch, g.led * 0.55, { o: Q.open * 0.8 });
+  else if (k >= S.bars / 2 && k % 8 < 4) play(bell, C.line(slow ? soft : 'germ'), slow ? b : k, b, ch, 0.36, { ...far, only });
+}
+function harmony(C, Q, p, L, k, v, only) {         // a second voice a third or a sixth below, always on a chord tone
+  const { ch, b } = Q; C.mark = L.m; const at = mod(Math.floor(k), L.bars); for (const e of L.at[at]) { if (only && !only(e, at)) continue; if (e.semi !== undefined || e.rel) { C.sing(p, b, e, ch, v, { oct: -1, o: Q.open }); continue; } let i = e.idx - 2; while (!inChord(i, ch) && i > e.idx - 6) i--; C.sing(p, b, { ...e, idx: i, strong: false }, ch, v, { o: Q.open, pan: -0.25 }); } C.mark = 0;
+}
+function counter(C, Q, v) {                        // a slow line of thirds and sevenths over the top
+  const { S, k, b, ch } = Q, { sc } = C; if (k && C.chordOf(S, k - 1).deg === ch.deg && k % 4) return; let n = 1; while (k + n < S.bars && (k + n) % 4 && C.chordOf(S, k + n).deg === ch.deg) n++;
+  let best = 0, bs = 99; for (const i of [2, 6, 4, 9, 13, 11]) { const x = semi(sc, (ch.deg > 3 ? ch.deg - 7 : ch.deg) + i, ch), d = Math.abs(x - (C.ctr ?? 14)) + (i % 7 === 4 ? 1 : 0); if (d < bs) { bs = d; best = x; } } C.ctr = best; C.put('high', b, 0, n * C.N * 0.97, C.home() + 12 + best % 12, v, { o: Q.open, hall: 0.45 });
+}
+function hocket(C, Q, L, k, v) { const { b, ch } = Q; k = Math.floor(k); C.mark = 1; const j0 = sum(L.at.slice(0, mod(k, L.bars)).map(a => a.length)); L.at[mod(k, L.bars)].forEach((e, i) => { const w = (j0 + i) % 3; C.sing(['soft', 'lead2', 'bell'][w], b, e, ch, v * [0.95, 0.7, 0.8][w], { pan: [-0.75, 0.05, 0.75][w], o: Q.open, hall: 0.3 }); }); C.mark = 0; }
+
+// ---------- entering a section, and the climb into a drop
+function enter(C, S, pv, nx) {
+  const { t, put, lane } = C, b = S.at, g = t.g, drop = S.k === 'drop', big = (drop || S.k === 'chorus') && pv && pv.k === 'build', amt = S.amt || 0.6, hard = ramp(g.hrd, 0.3, 0.9), d = g.drp, busy = S.I > 0.55 && g.kick > 0.4;
+  if (big) { lane('hp', b, 0, 20); lane('gain', b, 0, 1); lane('width', b, 0, 1.12); lane('hall', b, 0, 0.9); put('fx', b, 0, 16, null, 0.9 * lerp(0.5, 1, d), { k: 'crash' }); put('fx', b, 0, 16, null, (0.5 + 0.4 * amt) * lerp(0.6, 1, d), { k: 'boom' }); put('fx', b, 0, 24, null, 0.22 * d, { k: 'fall' }); }
+  else {
+    const G = { intro: 0.86, groove: 0.8 + 0.14 * S.I, verse: 0.86, chorus: 0.98, break: 0.74, void: 0.7, drift: 0.8, outro: 0.86, build: 0.76, drop: 0.96 }[S.k]; if (pv) for (const k of ['gain', 'width', 'hall']) lane(k, b, -1.5, null); lane('gain', b, 0, G, 1); lane('width', b, 0, { break: 1.15, drift: 1.12, void: 1.1, build: 1, drop: 1.1, chorus: 1.08 }[S.k] || 0.95, 1); lane('hall', b, 0, S.k === 'break' || S.k === 'void' ? 1.3 : 1, 1); if (pv && S.k !== 'build') lane('hp', b, 0, 20);
+    if (pv && busy) put('fx', b, 0, 16, null, (S.k === 'groove' ? 0.4 : 0.66) * lerp(0.45, 1, d), { k: 'crash' }); if (pv && (S.k === 'break' || S.k === 'void') && g.kick > 0.4) { put('fx', b, 0, 16, null, 0.55 * lerp(0.4, 1, d), { k: 'boom' }); put('fx', b, 0, 32, null, 0.14 * (0.4 + d), { k: 'fall' }); } if (drop || S.k === 'chorus') put('fx', b, 0, 8, null, 0.42 * d, { k: 'boom' });
+  }
+  if (S.k === 'break') { lane('dfb', b, 0, 1.2); } else lane('dfb', b, 0, 1);
+  if (nx && nx.k !== 'build' && S.k !== 'build' && g.nse > 0.12 && S.bars >= 4) { const n = S.k === 'break' ? 2 : 1; put('fx', b + S.bars - n, 0, n * C.N - 0.1, null, 0.13 * g.nse * (nx.I > S.I ? 1.3 : 0.8), { k: 'rev' }); }
+  if (S.glass) { lane('lp', b, 0, 900, 2); lane('lp', b + S.bars, 0, 20000, 2); }
+}
+function build(C, Q) {
+  const { t, N, put, lane, sc } = C, { S, k, b, g, z, ch } = Q, total = S.bars * N, live = total - S.gap, amt = S.amt, on = h => S.hooks.includes(h), second = (h, f) => S.hooks.indexOf(h) === 1 && f < 0.4, hard = g.hrd > 0.55, T = LOUD[t.treat] === 'shadow' ? C.line('shadow') : C.line('theme');
+  if (k === 0) {
+    lane('hp', b, live * 0.3, 24); lane('hp', b, live, 260 + 460 * amt, 2); lane('width', b, live * 0.5, 1); lane('width', b, live, 0.4, 1); lane('hall', b, live * 0.4, 1); lane('hall', b, live, 1.3 + 0.8 * amt, 1);
+    put('fx', b, 0, live, null, (0.16 + 0.42 * g.nse) * amt, { k: 'rise', chop: z.chance(0.5) ? 1 : 0 }); const from = Math.max(live / 2, live - 4 * N); put('fx', b, from, live - from, fold(C.root() + 7, 52), 0.34 * amt * (0.4 + 0.6 * g.nse), { k: 'tone', r: S.riser }); if (S.gap >= 6) put('fx', b, live, S.gap, null, 0.26 * amt, { k: 'rev' });
+    lane('gain', b, live, 0.76); lane('gain', b, live + 0.2, 0, 1); put('clap', b, live, 2, null, 0.45, { hall: 0.9, dly: 0.5, fx: 1 });
+  }
+  if (k % Math.max(1, Math.round(S.bars / 4)) === 0) put('pad', b, 0, Math.min(Math.max(1, S.bars / 4) * N, live - k * N), [...C.voicing(ch, g.ext, 62 + 2 * Math.floor(4 * k / S.bars))], 0.5 * Math.max(0.4, g.pad), { o: 0.7 + Q.f * 1.2, wet: 1 });
+  for (let s = 0; s < N; s++) {
+    const n = k * N + s, left = total - n, f = n / live, beat = s % 4 === 0;
+    if (left <= S.gap) { pickup(C, Q, S.gap - left, left, s); continue; }
+    const chop = f < 0.25 ? 2 * N : f < 0.5 ? N : f < 0.75 ? 8 : f < 0.88 ? 4 : 2, roll = f < 0.3 ? 8 : f < 0.5 ? 4 : f < 0.75 ? 2 : 1, v = (0.28 + 0.72 * f) * amt * Math.max(0.55, g.snl), x = { r: 1 + 0.45 * f * f, pan: (s % 2 ? 1 : -1) * 0.25 * f, hall: 0.1 + 0.15 * f };
+    if (hard && f > 0.5) { if (n % (f < 0.75 ? 2 : 1) === 0) put('kick', b, s, 1, null, 0.78 * g.kick, { r: 1 + 0.5 * (f - 0.5), soft: beat ? 0 : 1 }); if (f > 0.88) put('kick', b, s + 0.5, 0.5, null, 0.6 * g.kick, { r: 1 + 0.5 * (f - 0.5), soft: 1 }); }
+    else if (beat && f < 0.88) put('kick', b, s, 1, null, (0.9 - 0.25 * f) * g.kick);
+    if (roll === 8 ? s % 8 === 4 : s % roll === 0) { if (S.roll !== 'clap') put('snare', b, s, 1, null, v * (beat ? 1 : 0.72), x); if (S.roll !== 'snare') put('clap', b, s, 1, null, v * 0.8 * (beat ? 1 : 0.72), x); } if (f > 0.92) put('snare', b, s + 0.5, 0.5, null, v * 0.6, x);
+    if (s % 4 === 2) put('open', b, s, 1, null, (0.2 + 0.4 * f) * g.hat, { r: 1 + 0.2 * f }); if (f > 0.5) put('shaker', b, s, 1, null, 0.2 + 0.3 * f, { pan: s % 2 ? 0.4 : -0.4 });
+    const o = 0.45 * Math.pow(6, f);
+    if (on('theme') ? !second('theme', f) : f >= 0.5 && !on('acid')) {                 // the first notes of the tune, repeated ever faster, hammering at the door
+      let e; if (chop <= 4) { const a = T.at[0]; if (n % chop === 0) e = { ...a[Math.floor(n / chop) % Math.min(3, a.length)], len: 1, strong: true }; } else e = T.at[Math.floor((n % chop) / N) % 8].find(e => e.s === n % chop % N);
+      if (e) { C.mark = T.m; C.sing('lead', b, { ...e, s, len: Math.min(e.len, chop) }, ch, (0.55 + 0.4 * f) * Math.max(0.6, Math.min(1, g.led)), { o, shift: f > 0.75 ? Math.floor((f - 0.75) * 24) : 0 }); C.mark = 0; }
+    }
+    if (on('acid') && !second('acid', f) || g.acd > 0.6 && f > 0.4) { const R = C.riff1 || (C.riff1 = riff(C, 1)), x = R[(n % Math.max(4, chop)) % R.length]; if (x.on) put('acid', b, s, x.len, fold(C.root(), 33) + semi(sc, x.i + (f > 0.5 ? 2 * Math.floor((f - 0.5) * 8) : 0) + (ch.deg > 3 ? ch.deg - 7 : ch.deg), ch), 0.8, { o: 0.7 * Math.pow(4, f), acc: x.acc || f > 0.7 ? 1 : 0, sl: 0 }); }
+    if (on('gate') && !second('gate', f) && (f < 0.5 ? 'x.xx.xx.x.xx.xx.xx.x.x'[s] === 'x' : f < 0.8 ? s % 2 === 0 : true)) put('chord', b, s, 0.7, C.voicing(ch, g.ext, 62), 0.6 * Math.max(0.5, g.chd), { o: 0.5 + 1.4 * f });
+    if (on('pulse') || f >= 0.5 && !on('acid')) { const ev = f < 0.5 ? 2 : 1; if (n % ev === 0) put('bass', b, s, ev * 0.6, C.bassNote(ch) + (f > 0.75 ? 12 : 0), (0.55 + 0.2 * f) * Math.max(0.5, g.bas), { o: 0.5 + 2.6 * f * f, w: 0 }); }
+    if (on('arp') && !second('arp', f) && g.arp > 0.1) { const T = C.arpT || (C.arpT = arpTraits(C)); if (f > 0.5 || T.gate.has(n % T.len)) put('arp', b, s, 0.7, C.home() + semi(sc, (ch.deg > 3 ? ch.deg - 7 : ch.deg) + [0, 2, 4, 7, 9, 11, 14, 16][T.ord[n % T.ord.length]], ch), (0.55 + 0.4 * f) * Math.max(0.6, g.arp), { o }); }
+  }
+}
+function pickup(C, Q, at, left, s) {               // the hole before the drop: the echoes ring, and at most one voice leads into the downbeat
+  const { t, put } = C, { S, b, g, ch } = Q, first = C.line('theme').at[0][0], x = { fx: 1 };
+  if (S.pick === 'run' && left <= Math.min(4, S.gap)) put('lead', b, s, 0.8, C.home() + semi(C.sc, first.idx - left, ch), 0.62 + 0.08 * (4 - left), x);
+  if (S.pick === 'fill' && left <= 4) put(left === 4 ? 'tom' : 'snare', b, s, 1, null, 0.5, { ...x, r: 1.3 - left * 0.08 });
+  if (S.pick === 'voice' && at === 0) put('vox', b, s, S.gap - 0.4, C.home() + semi(C.sc, 4, ch), 0.75, { ...x, y: 0, hall: 0.4 });
+  if (S.pick === 'kick' && left <= 4) put('kick', b, s, 1, null, 0.7 * Math.max(0.6, g.kick), { ...x, soft: 1, r: 1.1 }); if (S.gap >= 6 && left === 2) put('kick', b, s, 1, null, 0.5, { ...x, soft: 1 });
+}
+
+// ---------- the unusual ideas that add notes of their own. The others live in the plan (tempo, form), or above, where the notes they bend are made
+const MORSE = { a: '.-', b: '-...', c: '-.-.', d: '-..', e: '.', f: '..-.', g: '--.', h: '....', i: '..', j: '.---', k: '-.-', l: '.-..', m: '--', n: '-.', o: '---', p: '.--.', q: '--.-', r: '.-.', s: '...', t: '-', u: '..-', v: '...-', w: '.--', x: '-..-', y: '-.--', z: '--..' };
+const midSecs = C => C.t.secs.filter(S => !S.back && S.k !== 'build');
+const eachBar = (C, f, secs = midSecs(C)) => { for (const S of secs) for (let k = 0; k < S.bars; k++) f(S, k, S.at + k, C.chordOf(S, k)); };
+const IDEA = {
+  phase(C) {                                       // two players, one figure; every few bars the second one is a sixteenth further ahead
+    const { t, N } = C, L = 12, z = rng(t.key('detail'), 'phase'), cell = C.al.theme.germ.map(e => e.idx), hit = euclid(z.pick([7, 8, 8]), L, z.int(3)), idx = [...hit].sort((a, b) => a - b).map((s, i) => [s, cell[i % cell.length] + (i >= cell.length ? 7 : 0)]), every = Math.max(2, Math.round((t.bars * 0.8) / L));
+    eachBar(C, (S, k, b, ch) => { const sh = Math.floor(b / every) % L, lv = (S.k === 'drop' || S.k === 'chorus' ? 0.4 : 0.55) * (b < 2 ? 0.6 : 1); for (let s = 0; s < N; s++) for (const [who, off] of [[-0.7, 0], [0.7, sh]]) { const h = idx.find(x => x[0] === (b * N + s + off) % L); if (h && !(who > 0 && b < 2)) C.put('bell', b, s, 1.2, C.pitch({ idx: h[1], strong: true }, ch), lv * (h[0] % 3 ? 0.75 : 1), { pan: who, m: 1, hall: 0.2 }); } });
+  },
+  canon(C) { const { t, N } = C, D = rng(t.key('detail'), 'canon').pick([4, 6, 8, N]); for (const e of C.ev.filter(e => (e.p === 'lead' || e.p === 'soft') && e.m === 1)) { C.put('lead2', e.b, e.s + D, e.l, Array.isArray(e.n) ? e.n : e.n - 12, e.v * 0.62, { m: 1, o: e.o * 0.8, pan: 0.5, hall: 0.35 }); C.put('bell', e.b, e.s + 2 * D, e.l, e.n + 12, e.v * 0.32, { m: 1, pan: -0.6, hall: 0.5 }); } },
+  ringing(C) {                                     // plain hunt with bobs, the way church bells are rung: neighbours swap places, and no order comes twice
+    const { t, N, sc } = C, z = rng(t.key('detail'), 'ringing'), all = [...new Set(C.al.theme.line.ev.map(e => mod(e.idx, 7) + (e.idx > 6 ? 7 : 0)))].sort((a, b) => b - a), n = Math.min(all.length, z.pick([5, 6, 6, 7])), bells = z.shuffle(all).slice(0, n).sort((a, b) => b - a); let row = range(n), swap = 0, i = 0; const gap = t.bpm > 118 ? 2 : 1, seq = [];
+    while (seq.length < t.bars * N / gap + n) { seq.push(...row, -1); const r2 = row.slice(); for (let j = swap; j + 1 < n; j += 2) { const x = r2[j]; r2[j] = r2[j + 1]; r2[j + 1] = x; } row = r2; swap ^= 1; if (++i % (2 * n) === 0) { const x = row[n - 1]; row[n - 1] = row[n - 2]; row[n - 2] = x; } }
+    eachBar(C, (S, k, b, ch) => { const quiet = S.k !== 'drop' && S.k !== 'chorus', lv = quiet ? 0.6 : 0.32; if (S.k === 'groove' && k < S.bars / 2) return; for (let s = 0; s < N; s += gap) { const x = seq[(b * N + s) / gap]; if (x >= 0) C.put('bell', b, s, 3, C.home() + 12 + semi(sc, bells[x], ch) % 24 - (bells[x] > 6 ? 0 : 0), lv, { m: 1, pan: (x / (n - 1) - 0.5) * 1.3, hall: 0.4 }); } });
+  },
+  morse(C) {
+    const { t, N } = C, u = t.bpm > 110 ? 1 : 0.5, steps = []; for (const ch of t.title.toLowerCase().normalize('NFD')) { if (MORSE[ch]) { for (const x of MORSE[ch]) steps.push(1, ...(x === '-' ? [2, 2] : []), 0); steps.push(0, 0); } else if (ch === ' ') steps.push(0, 0, 0, 0); } steps.push(...Array(12).fill(0));
+    eachBar(C, (S, k, b, ch) => { if (S.k === 'drop' && S.second) return; for (let s = 0; s < N; s += u) { const i = Math.round((b * N + s) / u) % steps.length; if (steps[i] === 1) { let l = 1; while (steps[(i + l) % steps.length] === 2) l++; C.put('morse', b, s, l * u * 0.92, C.home() + 24, S.k === 'break' || S.k === 'drift' ? 0.4 : 0.28, { pan: 0.45, dly: 0.3, hall: 0.2 }); } } });
+  },
+  cross(C) { const { t, N, sc } = C, z = rng(t.key('detail'), 'cross'), L = [[3, z.pick([0, 4])], [5, z.pick([2, 7])], [7, z.pick([4, 9])]]; eachBar(C, (S, k, b, ch) => { if (S.I < 0.4 && S.k !== 'break') return; for (let s = 0; s < N; s++) L.forEach(([len, i], j) => { if ((b * N + s) % len === 0) C.put('bell', b, s, 1.5, C.pitch({ idx: i, rel: 1 }, ch) + (j === 2 ? 12 : 0), 0.3, { pan: [-0.7, 0, 0.7][j], hall: 0.2, dly: 0.15 }); }); }); },
+  shepard(C) { const { t, N, sc } = C, gap = t.bpm > 125 ? 2 : 1, down = rng(t.key('detail'), 'shepard').chance(0.3) ? -1 : 1; let i = 0; eachBar(C, (S, k, b, ch) => { for (let s = 0; s < N; s += gap) { i++; if (S.k === 'void' && s % 4) continue; for (let o = 0; o < 4; o++) { const x = mod(down * i, 7) + 7 * o, w = Math.exp(-(((x - 13) / 6.2) ** 2)); if (w > 0.12) C.put('bell', b, s, gap * 1.1, C.home() - 12 + semi(sc, x, ch), w * (S.k === 'drop' ? 0.34 : 0.46), { pan: Math.sin(i * 0.35) * 0.6, hall: 0.25 }); } } }); },
+  stuck(C) {                                       // now and then the needle catches, and the bar goes round on its own first beats
+    const { t, N } = C, z = rng(t.key('detail'), 'stuck'); for (const S of t.secs) for (let k = 3; k < S.bars; k += 4) if (S.k !== 'build' && z.chance(0.55)) stick(C, S.at + k, z.pick([2, 3, 4, 4, 6]));
+  },
+  vertical(C) { const { t, N, sc } = C, all = [...new Set(C.al.theme.line.ev.map(e => e.idx))].sort((a, b) => a - b); for (const S of midSecs(C)) if (['break', 'drift', 'void', 'intro', 'outro'].includes(S.k)) for (let k = 0; k < S.bars; k += 8) { const ns = all.map(i => C.home() + semi(sc, i)), n = Math.min(8, S.bars - k); C.put('pad', S.at + k, 0, n * N, ns, 0.62, { o: 0.9, m: 1, wet: 1 }); ns.forEach((x, i) => C.put('bell', S.at + k, i * 0.5, 6, x + 12, 0.34, { m: 1, hall: 0.6, pan: (i / ns.length - 0.5) * 1.4 })); } },
+  overtones(C) { const { t, N } = C, r0 = fold(C.root(), 28); for (const S of midSecs(C)) if (S.k !== 'drop' && S.k !== 'chorus') for (let k = 0; k < S.bars; k += 4) for (let h = 4; h < 17; h++) C.put('bell', S.at + k, (h - 4) * 2 % (4 * N), 10, r0 + 12 * Math.log2(h), 0.42 / Math.sqrt(h / 4), { hall: 0.5, pan: Math.sin(h * 2) * 0.7 }); },
+  tides(C) { const { N } = C, L = { chord: 7, perc: 11, hat: 13, soft: 11, pad: 7, vox: 5 }; for (const e of C.ev) if (L[e.p]) e.v *= 0.42 + 0.58 * (0.5 + 0.5 * Math.sin(TAU * e.b / L[e.p] + L[e.p])); },
+  memory(C) {                                      // an earlier track, heard through the wall
+    const { t, al, N } = C, z = rng(t.key('detail'), 'memory'), past = al.tracks.slice(0, t.i).filter(x => x.e > 0.3), P = past.length ? z.pick(past) : al.tracks[0], K = prep(al, P), kind = LOUD[P.treat] && LOUD[P.treat] !== 'duel' ? LOUD[P.treat] : 'theme', L = K.line(kind); C.quote = P.i;
+    const S = t.secs.filter(s => !s.back && ['break', 'drift', 'void', 'verse', 'groove', 'outro'].includes(s.k)).sort((a, b) => b.bars * (b.k === 'break' ? 2 : 1) - a.bars * (a.k === 'break' ? 2 : 1))[0] || t.secs[0], n = Math.min(8, S.bars), from = S.at + S.bars - n;
+    for (let k = 0; k < n; k++) { const b = from + k, ch = K.B[k % 8], fade = Math.sin(Math.PI * (k + 0.5) / n); for (const e of L.at[k % L.bars]) { const s = Math.min(N - 1, Math.round(e.s * N / P.n)); C.put('wall', b, s, e.len, fold(C.root(), 45) + semi(P.mode.sc, e.semi === undefined ? e.idx : 0, ch) + (e.semi || 0), 0.75 * fade * e.vel, { m: L.m }); } for (let s = 0; s < N; s += 4) C.put('wallkick', b, s, 1, null, 0.6 * fade); }
+  },
+  pause(C) {                                       // at the height of it, one bar of nothing
+    const { t } = C, S = t.secs.filter(s => s.k === 'drop' || s.k === 'chorus' || s.k === 'groove').sort((a, b) => b.I - a.I || b.at - a.at)[0]; if (!S || S.bars < 8) return; const at = S.at + (S.bars >= 16 ? S.bars / 2 : S.bars / 2) - 1, T0 = t.barT[at], T1 = t.barT[at + 1]; C.ev = C.ev.filter(e => !(e.t >= T0 - 0.02 && e.t < T1 - 0.02)); for (const e of C.ev) if (e.t < T0 && e.t + e.d > T0) e.d = Math.max(0.02, T0 - e.t); C.pauseAt = at;
+    C.put('fx', at + 1, 0, 16, null, 0.95, { k: 'crash' }); C.put('fx', at + 1, 0, 16, null, 0.8, { k: 'boom' }); C.put('fx', at, C.N / 2, C.N / 2 - 0.1, null, 0.22, { k: 'rev' });
+  },
+};
+function stick(C, b, n) { const { N } = C, bar = C.ev.filter(e => e.b === b && e.p !== 'fx' && e.p !== 'pad'); if (!bar.length || n >= N) return; const drop = new Set(bar.filter(e => e.s >= n)); C.ev = C.ev.filter(e => !drop.has(e)); for (const e of bar) { if (drop.has(e)) continue; e.l = Math.min(e.l, n - e.s); e.d = Math.max(0.02, C.pos(b, e.s + e.l) - C.pos(b, e.s)); for (let s = e.s + n; s < N; s += n) { const x = { ...e, s, t: C.pos(b, s) + (e.t - C.pos(b, e.s)) }; C.ev.push(x); } } }
+
+// ---------- weather, and the note that leads into the next track
+function textures(C) {
+  const { t, put } = C, g = t.g; if (g.tex < 0.05) return; const z = rng(t.key('sound'), 'weather');
+  for (const S of t.secs) { const v = g.tex * ({ break: 1, void: 1.15, drift: 0.95, intro: 0.9, outro: 0.9 }[S.k] || 0.5) * z.R(0.8, 1.1); put('tex', S.at, 0, S.bars * C.N, null, Math.min(1, v), { k: z.chance(0.7) ? 0 : 1 }); }
+}
+function handover(C) {                             // under the last bars, the home note of what comes next
+  const { t, al, put } = C, nx = al.tracks[t.i + 1]; if (!nx || t.link.k === 'cut' || t.link.k === 'mix') return; const n = Math.min(4, t.secs[t.secs.length - 1].bars), m = fold(nx.root, 57); put('hand', t.bars - n, 0, n * C.N, [m, m + 7, m + 12], 0.34, { wet: 1 });
+}
+
+// Nothing but air for more than a few seconds is a hole, not a breath, whatever led to it: a chord is held there. Only the voids may be empty, and not for long
+const AIR = new Set(['tex', 'fx', 'hand']);
+function fill(C) {
+  const { t, N, put } = C, total = t.len, iv = C.ev.filter(e => !AIR.has(e.p) && e.v > 0.02).map(e => [e.t, e.t + e.d]).sort((a, b) => a[0] - b[0]), holes = []; let end = 0;
+  for (const [a, z] of [...iv, [total, total]]) { if (a - end > 3) holes.push([end, a]); end = Math.max(end, z); }
+  for (const [x, y] of holes) for (let b = 0; b < t.bars;) {
+    const S = t.secs.find(q => b >= q.at && b < q.at + q.bars), k = b - S.at, ch = C.chordOf(S, k), t0 = t.barT[b]; if (t0 < x - 0.6 * (t.barT[b + 1] - t0) || t0 > y - 1.2 || y - x < (S.k === 'void' ? 7 : Math.max(3, 1.1 * (t.barT[b + 1] - t0)))) { b++; continue; }
+    let n = 1; while (k + n < S.bars && n < 4 && C.chordOf(S, k + n).deg === ch.deg && t.barT[b + n] < y - 0.6) n++;
+    const f = (k + 0.5) / S.bars; put('pad', b, 0, n * N, C.voicing(ch, t.g.ext, C.mid(S, f)), 0.55 * clamp(t.g.pad, 0.55, 1), { o: lerp(S.open[0], S.open[1], f), wet: 1 }); b += n;
+  }
+}
+
+// ---------- the last pass: play the second half of a palindrome, make the mix points, sort, and measure every bar for the picture
+function finish(C) {
+  const { t, N, al } = C;
+  if (t.idea === 'mirror') for (const e of C.ev.filter(e => e.p !== 'fx' && e.p !== 'hand' && e.p !== 'tex' && e.b < t.bars / 2)) { const held = e.n !== null && e.n !== undefined, end = (t.bars - e.b) * N - e.s - (held ? e.l : 0), b = Math.floor(end / N), s = end - b * N, S = t.secs.find(q => b >= q.at && b < q.at + q.bars); if (S && S.back) C.put(e.p, b, s, e.l, e.n, e.v, { ...e, p: e.p, b, s }); }
+  fill(C); const total = t.len; let ev = C.ev.filter(e => e.t < total - 0.01 && e.v > 0.012); for (const e of ev) { if (e.t + e.d > total + 0.4) e.d = Math.max(0.03, total + 0.4 - e.t); delete e.late; }
+  ev.sort((a, b) => a.t - b.t || (a.p < b.p ? -1 : 1)); t.ev = ev;
+  for (const k in t.lanes) { const L = t.lanes[k].sort((a, b) => a[0] - b[0]); let v = { hp: 20, lp: 20000 }[k] || 1; for (const x of L) if (x[1] === null) { x[1] = v; x[2] = 0; } else v = x[1]; t.lanes[k] = L; }
+  if (t.i > 0 && al.tracks[t.i - 1].link.k === 'mix') { const T1 = t.barT[ALBUM.swapAt(al.tracks[t.i - 1].link.over)]; t.lanes.hp = [[0, 230, 0], [T1 - 0.01, 230, 0], [T1, 20, 0], ...t.lanes.hp.filter(x => x[0] > T1)]; }       // the DJ's bass swap: the new track's low end waits, and half way it takes over
+  if (t.link.k === 'mix') { const T1 = t.barT[t.bars - t.link.over + ALBUM.swapAt(t.link.over)]; t.lanes.hp = [...t.lanes.hp.filter(x => x[0] < T1 - 0.03), [T1 - 0.03, 20, 0], [T1, 230, 2], [t.len - 0.02, 420, 2]]; }
+  measure(t); delete C.ev; delete C.put;
+}
+const WEIGHT = { kick: 1, snare: 0.7, clap: 0.6, brk: 0.5, dirt: 0.7, bass: 0.8, acid: 0.7, acid2: 0.6, chord: 0.5, lead: 0.9, lead2: 0.5, arp: 0.35, hat: 0.16, open: 0.3, ride: 0.3, shaker: 0.1, perc: 0.25, vox: 0.5, pad: 0.4, soft: 0.45, bell: 0.3 };
+function measure(t) {                              // per bar: how much is going on, how rough, how the drums fall
+  const M = t.meas = Array.from({ length: t.bars }, () => ({ e: 0, kick: 0, top: 0, rough: 0 }));
+  for (const e of t.ev) { const m = M[e.b]; if (!m) continue; const w = (WEIGHT[e.p] || 0.1) * e.v, long = e.d > 1 ? Math.min(16, Math.ceil(e.l / t.n)) : 1; if (long > 1) for (let j = 0; j < long && e.b + j < t.bars; j++) M[e.b + j].e += w * 2; else m.e += w; if (e.p === 'kick') m.kick += e.v; if (e.p === 'hat' || e.p === 'open' || e.p === 'ride' || e.p === 'shaker') m.top += e.v; if (e.p === 'dirt' || e.p === 'acid' || e.p === 'acid2') m.rough += e.v; }
+  M.forEach((m, b) => { const d = t.d[b] * t.n; m.e = Math.sqrt(m.e / d / 9); });
+}
+
+Object.assign(ALBUM, { compose, prep, euclid, IDEA_NOTES: Object.keys(IDEA) });
+})(typeof window === 'undefined' ? globalThis : window);
