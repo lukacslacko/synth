@@ -5,7 +5,8 @@
 //   arc      a story of seven to ten stations, each with an energy, a light, a harshness, a depth and a brokenness
 //   theme    one tune, the best of several hundred drafts. The whole album is made of it, and also shaped by it: the keys and
 //            the lengths of the tracks follow its notes, so the album is the theme played once, very slowly
-//   route    where each track sits between (or beyond) two styles of the atlas
+//   home     one point on the map of styles where the album lives. The story moves the tracks around it, in short steps
+//   route    where each track sits between (or beyond) two styles of the atlas, each chosen to follow well from the one before
 //   form     sections and bars, fitted so that the album lasts exactly as long as it was asked to
 //
 // Nothing here uses Math.random: every choice comes from a generator seeded with the names of what is being chosen, so
@@ -73,13 +74,16 @@ P('roam', 'Key travel', 0, 1, 0.01, r => r.R(0.35, 0.95), pct, 'How far from hom
 P('tuning', 'Strange tunings', 0, 1, 0.01, r => Math.pow(r.next(), 2.6) * 0.65, pct, 'Chance of scales that no piano has: pure ratios, seven equal steps, quarter tones, the overtone series.');
 
 group = 'Styles';
-SEL('route', 'Route', () => [['story', 'Follow the story'], ['near', 'Neighbours'], ['far', 'Opposites'], ['two', 'Between two poles'], ['one', 'One home style'], ['wander', 'Anywhere']], r => r.pick(['story', 'story', 'story', 'near', 'far', 'two']), 'How the album travels across the map of styles.');
+const homeOf = c => { const S = STYLES[rng(c.seed, 'home').pick(STYLE_IDS)]; return [50 + (S.x - 50) * 0.88, 50 + (S.y - 50) * 0.9]; };      // any style may be home, moved in from the edge so that there is room on every side
+P('hx', 'Calm to furious', 0, 100, 0.5, (r, c) => Math.round(homeOf(c)[0] * 2) / 2, v => Math.round(v) + '%', 'Where the album is at home on the map, from left to right. Dragging the home mark on the map does the same.');
+P('hy', 'Straight to broken', 0, 100, 0.5, (r, c) => Math.round(homeOf(c)[1] * 2) / 2, v => Math.round(v) + '%', 'Where the album is at home on the map, from top to bottom. Dragging the home mark on the map does the same.');
+P('reach', 'Reach', 0, 1, 0.01, r => r.R(0.2, 0.45), pct, 'How far from home the story may carry a track. It gets there in short steps, so that one track always leads to the next.');
+SEL('route', 'Route', () => [['story', 'Follow the story'], ['two', 'Between two styles'], ['one', 'One home style']], r => r.pick(['story', 'story', 'story', 'two']), 'How the tracks are spread around home. Follow the story: calmer ones to the left, wilder ones to the right. Between two styles: every track is a mix of the same two. One home style: every track is the style nearest to home, coloured by a neighbour.');
 P('blend', 'Blend', 0, 1, 0.01, r => r.R(0.35, 1), pct, 'At 0 tracks stay close to one style. At 100% they sit halfway between two.');
 P('beyond', 'Push past', 0, 1, 0.01, r => r.R(0.25, 0.9), pct, 'How often, and how far, a track goes past a style instead of towards it.');
 P('morph', 'Drift', 0, 1, 0.01, r => r.R(0.15, 0.75), pct, 'How much a track changes style between its first bar and its last.');
 P('exag', 'Exaggerate', 0.2, 2, 0.01, r => r.R(0.95, 1.35), pct, 'Below 100% styles fade towards the average of all of them; above, each becomes a caricature of itself.');
-P('hard', 'Gentle to brutal', -1, 1, 0.01, r => r.R(-0.3, 0.45), off, 'Moves the whole album towards softer or harsher places.');
-P('broken', 'Straight to broken', -1, 1, 0.01, near0(0.45), off, 'Moves the route towards four-to-the-floor or towards broken beats.');
+P('hard', 'Gentle to brutal', -1, 1, 0.01, r => r.R(-0.3, 0.45), off, 'Makes every track softer or harsher than its style is, wherever it is on the map.');
 P('odd', 'Strange ideas', 0, 1, 0.01, r => r.R(0.35, 0.95), pct, 'Chance that a track is built on an unusual idea: bells rung in permutations, a tempo that never stops rising, two clocks at once.');
 
 group = 'Rhythm';
@@ -175,7 +179,7 @@ function dealArc(c) {                              // spread the stations over t
     const k = Math.floor(x + 1e-9), f0 = x - k, f = f0 < 1e-6 ? 0 : 0.5 - 0.5 * Math.cos(Math.PI * f0), a = A[k], b = A[Math.min(S - 1, k + 1)], o = { name: f0 < 0.5 ? a.name : b.name, at: Math.round(x) };
     for (const q of ['e', 'l', 'h', 'd', 'c', 'w']) o[q] = lerp(a[q], b[q], f);
     const j = i === ptop ? 0 : r.R(-0.05, 0.05);
-    o.e = clamp(0.52 + (o.e - 0.52) * c.contrast + j, 0.02, 1); o.l = clamp(o.l * (0.5 + 0.5 * c.contrast), -1, 1); o.h = clamp(o.h + c.hard * 0.3 * (o.e > 0.3 ? 1 : 0.3), 0, 1.1); o.c = clamp(o.c + c.broken * 0.4, 0, 1);
+    o.e = clamp(0.52 + (o.e - 0.52) * c.contrast + j, 0.02, 1); o.l = clamp(o.l * (0.5 + 0.5 * c.contrast), -1, 1); o.h = clamp(o.h + c.hard * 0.3 * (o.e > 0.3 ? 1 : 0.3), 0, 1.1); 
     o.peak = i === ptop; out.push(o);
   }
   const names = {}; out.forEach(o => { names[o.name] = (names[o.name] || 0) + 1; });
@@ -362,7 +366,7 @@ const sec = (k, bars, I, o) => ({ k, bars: Math.max(1, Math.round(bars)), I, ...
 const beaten = g => Math.max(g.kick, g.brk || 0) > 0.3;
 function formKind(c, t, r) {
   const pin = c.t(t.i, 'form'); if (pin && FORMS[pin]) return pin;
-  const w = { ...t.mix.c.form }, beat = beaten(t.g); if (w.club) w.club *= 0.4 + c.drama * 0.6; if (beat) w.club = (w.club || 0) + 0.3 * c.drama * ramp(t.e, 0.35, 0.8); for (const k in w) w[k] *= r.R(0.6, 1.4);
+  const w = { ...t.mix.c.form }, beat = beaten(t.g), calm = t.mix.calm; if (calm) { w.swell = (w.swell || 0) + 0.9 * calm; for (const k of ['club', 'strobe', 'asc']) if (w[k]) w[k] *= 1 - calm; } if (w.club) w.club *= 0.4 + c.drama * 0.6; if (beat) w.club = (w.club || 0) + 0.3 * c.drama * ramp(t.e, 0.35, 0.8); for (const k in w) w[k] *= r.R(0.6, 1.4);
   if (t.peak && beat && c.drama > 0.1) return r.weigh({ club: 0.6 + (w.club || 0), strobe: (w.strobe || 0) + 0.35 * ramp(t.g.hrd, 0.4, 0.9), asc: 0.2 + (w.asc || 0) }, 1.5);      // the height of the album is a climb and a drop, whatever its style is used to
   return r.weigh(w, 1.5);
 }
@@ -431,33 +435,67 @@ function makeForm(tr, N, c) {
   return F;
 }
 
-// ---------- the route through the atlas
-// how much of a head start each style needs to be chosen about as often as the others (measured over a few thousand albums)
-const SHY = { drone: -2.4, ambient: -2.2, darkamb: -1.5, nocturne: -2.2, shoegaze: -1.7, berlin: -1.7, downtempo: -1.7, triphop: -1.3, lofi: -1.8, vapor: -2.4, witch: -0.7, dub: -1.2, dubtechno: -0.6, microhouse: -0.7, minimal: 0.2, deephouse: -0.1, jackin: 0.5, french: 1.1, italo: 0.8, synthwave: -0.2, prog: 1.4, melodic: 0.8, trance: 1.3, goa: 1.1, psy: 0.6, eurodance: 1.1, acidhouse: 0.3, bleep: -0.1, detroit: 0.4, electro: 0.4, newbeat: -0.1, ebm: 1.0, hypnotic: 0.6, tribal: 0.7, peak: 0.9, acidtechno: 0.7, hardacid: 0.4, schranz: 0.8, industrial: 1.1, powernoise: 1.5, hardstyle: 0.6, happyhc: -0.9, gabber: 0.4, speedcore: 1.9, singeli: 0.6, motorik: -0.7, bigbeat: 0.7, rave: 0.7, garage: 0, amapiano: -0.6, gqom: 1.4, dembow: 0.1, dubstep: 2, grime: 1.6, trap: 0.9, liquid: 1.9, jungle: 2, neuro: 1.1, breakcore: 0.7, footwork: 2.3, idm: -0.2, glitch: -1.2, chip: 0.7, hyperpop: 2, halftime: 2.5 };
-function chooseStyles(c, st) {
-  const r = rng(c.s.route, 'route'), ok = STYLE_IDS.filter(k => !c.ban.has(k)), used = {}, out = [];
-  const fav = new Set(r.shuffle(ok).slice(0, Math.max(8, Math.round(ok.length * 0.3))));
-  const poles = [r.pick(ok), null]; { const p = STYLES[poles[0]]; poles[1] = r.best(ok, k => Math.hypot(STYLES[k].x - p.x, (STYLES[k].y - p.y) * 0.8) * r.R(0.5, 1)); if (STYLES[poles[0]].x > STYLES[poles[1]].x) poles.reverse(); }
-  const jit = st.map(() => r.R(-16, 24)), cost = (id, s, prev, i) => {
-    const q = STYLES[id], X = 4 + s.e * 88 + c.hard * 8 * s.e, Y = 4 + s.c * 92 + jit[i], wy = 0.4 + 0.6 * ramp(s.e, 0.1, 0.4);
-    let v = ((q.x - X) / 15) ** 2 + ((q.y - Y) / 34) ** 2 * wy + ((q.g.hrd - s.h) / 0.42) ** 2 * 0.7 + ((q.g.md - s.l * 2) / 2.4) ** 2 * 0.35 + (used[id] || 0) * 3.5 - (fav.has(id) ? 2.6 : 0) - (SHY[id] || 0);
-    if (prev) { const p = STYLES[prev], d = Math.hypot(q.x - p.x, (q.y - p.y) * 0.7); if (c.route === 'near') v += (d / 26) ** 2 * 1.6 + (id === prev ? 2.5 : 0); if (c.route === 'far') v += 3.2 * Math.exp(-d / 26); }
-    return v;
-  };
-  for (let i = 0; i < st.length; i++) {
-    const s = st[i], prev = out[i - 1] && out[i - 1].a, noise = c.route === 'wander' ? 9 : 1.3;
-    let a = c.route === 'two' ? poles[s.e > 0.5 ? 1 : 0] : c.route === 'one' ? poles[0] : r.best(ok, k => -cost(k, s, prev, i) * (c.route === 'wander' ? 0.35 : 1) + r.R(0, noise));
-    const A = STYLES[a]; let b = c.route === 'two' ? poles[s.e > 0.5 ? 0 : 1] : r.best(ok.filter(k => k !== a), k => { const q = STYLES[k], d = Math.hypot(q.x - A.x, (q.y - A.y) * 0.7); return -cost(k, s, null, i) * 0.45 - ((d - 24) / 16) ** 2 * 0.5 + r.R(0, 2.2); });
-    // how far from a towards b: usually in between, sometimes past one of them
-    let t = c.route === 'two' ? clamp(s.e > 0.5 ? 1 - s.e : s.e, 0, 0.5) * c.blend * 1.6 : r.R(0.1, 0.55) * c.blend * 1.1; const wild = r.chance(c.beyond * 0.62); if (wild) t = r.chance(0.6) ? 1 + c.beyond * r.R(0.12, 0.55) : -c.beyond * r.R(0.12, 0.45);
-    const m = c.morph * r.R(0.35, 1) * (wild ? 0.35 : 0.6) * r.pick([1, 1, -1]);
-    const pa = c.t(i, 'a'), pb = c.t(i, 'b'); if (pa && STYLES[pa]) a = pa; if (pb && STYLES[pb]) b = pb; if (a === b) b = ok.find(k => k !== a) || a;
-    const o = { a, b, t0: t - m / 2, t1: t + m / 2 }; for (const k of ['t0', 't1']) { const x = parseFloat(c.t(i, k)); if (isFinite(x)) o[k] = clamp(x, -0.8, 1.8); }
-    used[o.a] = (used[o.a] || 0) + 1; used[o.b] = (used[o.b] || 0) + 0.5; out.push(o);
-  }
-  return out;
+// ---------- how far apart two styles are, to the ear: their drums, weight, speed, harshness and players, and a little of the map. Two styles at random are 1 apart
+const HEAR = { kick: 1.4, kdrv: 0.8, snl: 0.8, hat: 0.8, brk: 1.2, bas: 0.6, bdr: 0.8, pad: 0.8, chd: 0.5, arp: 0.4, acd: 0.6, vrb: 0.7, hrd: 1.6, lou: 1.4, stu: 0.5, crm: 0.4, bpm: 2.2, swing: 0.4 };
+const IX = Object.fromEntries(STYLE_IDS.map((id, i) => [id, i])), KINDS = STYLE_IDS.length, APART = (() => {
+  const val = (id, k) => k === 'bpm' ? Math.log(STYLES[id].g[k]) : STYLES[id].g[k], unit = {}; for (const k in HEAR) { const v = STYLE_IDS.map(id => val(id, k)), m = sum(v) / v.length; unit[k] = HEAR[k] / Math.sqrt(sum(v.map(x => (x - m) ** 2)) / v.length); }
+  const names = {}; for (const id of STYLE_IDS) for (const q of ['bass', 'chord', 'lead', 'pads']) for (const n in STYLES[id].c[q]) names[q + ' ' + n] = 1;
+  const V = STYLE_IDS.map(id => { const S = STYLES[id], v = [S.x / 16, S.y / 26]; for (const k in HEAR) v.push(val(id, k) * unit[k]); for (const q of ['K', 'S']) for (const x of S.p[q].on) v.push(x * 0.45); for (const n in names) { const [q, i] = n.split(' '); v.push((S.c[q][i] || 0) / sum(Object.values(S.c[q])) * 0.8); } return v; });
+  const D = new Float64Array(KINDS * KINDS); let all = 0; for (let i = 0; i < KINDS; i++) for (let j = 0; j < KINDS; j++) { D[i * KINDS + j] = sum(V[i].map((x, k) => (x - V[j][k]) ** 2)); all += Math.sqrt(D[i * KINDS + j]); }
+  const mean = all / (KINDS * (KINDS - 1)); return D.map(x => x / mean / mean);
+})();
+function apart(p, x, q, y) {                       // from the point x of the way p.a to p.b, to the point y of the way q.a to q.b
+  const i = IX[p.a] * KINDS, j = IX[p.b] * KINDS, k = IX[q.a], l = IX[q.b], a = 1 - x, b = x, c = y - 1, d = -y;
+  return Math.sqrt(Math.max(0, -(a * b * APART[i + IX[p.b]] + a * c * APART[i + k] + a * d * APART[i + l] + b * c * APART[j + k] + b * d * APART[j + l] + c * d * APART[k * KINDS + l])));
 }
-function lean2(m, c, s) {                          // what the story and the panel do to a style's genes
+
+// ---------- the route through the atlas. An album tells one story in one voice: it has a home on the map, the story carries the
+// tracks around it, and no track is more than a short step from the one before. What a step cannot say, the playing does (lean2)
+const onMap = (dx, dy) => Math.hypot(dx, dy * 0.7), spot = (s, t) => { const a = STYLES[s.a], b = STYLES[s.b]; return [lerp(a.x, b.x, t), lerp(a.y, b.y, t)]; };
+const reachOf = c => lerp(4, 44, c.reach), nearestTo = (x, y, ok = STYLE_IDS) => ok.reduce((a, b) => onMap(STYLES[b].x - x, STYLES[b].y - y) < onMap(STYLES[a].x - x, STYLES[a].y - y) ? b : a);
+function walk(c, st) {                             // where on the map the story wants each track: calm to the left of home, wild to the right, and nowhere a leap
+  const far = reachOf(c), step = 5 + far * 0.4, r = rng(c.s.route, 'walk'), W = sum(st.map(s => s.w)), me = sum(st.map(s => s.e * s.w)) / W, mc = sum(st.map(s => s.c * s.w)) / W;
+  const want = st.map(s => [clamp(c.hx + (s.e - me) * 2 * far, 2, 98), clamp(c.hy + ((s.c - mc) * 1.7 + r.R(-0.25, 0.25)) * far, 2, 98)]), at = want.map(p => p.slice());
+  for (let k = 0; k < 120; k++) {
+    const pull = k < 80 ? 0.15 : 0; at.forEach((p, i) => { p[0] += (want[i][0] - p[0]) * pull; p[1] += (want[i][1] - p[1]) * pull; });
+    for (let i = 1; i < at.length; i++) { const p = at[i - 1], q = at[i], dx = q[0] - p[0], dy = q[1] - p[1], d = onMap(dx, dy); if (d <= step) continue; const m = (d - step) / d / 2; p[0] += dx * m; p[1] += dy * m; q[0] -= dx * m; q[1] -= dy * m; }
+  }
+  return at;
+}
+// how much of a head start each style needs to be chosen about as often as the others (measured over a few thousand albums)
+const HEAD = { drone: -0.2, ambient: -0.7, darkamb: -0.4, nocturne: 1.5, shoegaze: -1.3, berlin: -0.6, downtempo: -2.5, triphop: -1.2, lofi: -0.7, vapor: 0, witch: 1.8, dub: -0.9, dubtechno: -1.4, microhouse: -2.3, minimal: -2.1, deephouse: -0.9, jackin: -0.9, french: -0.4, italo: -0.6, synthwave: 0.3, prog: -0.1, melodic: -0.9, trance: 0.4, goa: 0.3, psy: 0.4, eurodance: 0.8, acidhouse: 0, bleep: -1.9, detroit: -1.2, electro: -2.3, newbeat: -2, ebm: -0.3, hypnotic: -1.2, tribal: -1, peak: -1.2, acidtechno: -0.1, hardacid: 1.6, schranz: 1.1, industrial: 1.2, powernoise: 4, hardstyle: 2.8, happyhc: 4, gabber: 3.3, speedcore: 4, singeli: 4, motorik: -0.9, bigbeat: 1.8, rave: 0.9, garage: -1.6, amapiano: -2, gqom: 0.4, dembow: -1, dubstep: 0.3, grime: -0.5, trap: -1.5, liquid: 0.4, jungle: 3.3, neuro: 0.5, breakcore: 4, footwork: 2.3, idm: -0.9, glitch: 0.7, chip: 0.1, hyperpop: 3.7, halftime: 0.6 };
+function chooseStyles(c, st) {
+  const ok = STYLE_IDS.filter(k => !c.ban.has(k)), aim = walk(c, st), far = reachOf(c), hub = nearestTo(c.hx, c.hy, ok); let pair = null;
+  if (c.route === 'two') {                         // two styles with home between them, one on the calm side and one on the wild side
+    const r = rng(c.s.route, 'poles'), like = {}; for (const k of STYLE_IDS) like[k] = r.R(0, 1.5); let bs = 1e9;
+    for (const a of ok) for (const b of ok) { const A = STYLES[a], B = STYLES[b], dx = B.x - A.x, dy = B.y - A.y, L = onMap(dx, dy); if (a === b || dx < 0) continue; const v = (onMap((A.x + B.x) / 2 - c.hx, (A.y + B.y) / 2 - c.hy) / 7) ** 2 + ((L - clamp(far * 1.6, 12, 60)) / 9) ** 2 + 4 * (1 - dx / L) + like[a] + like[b]; if (v < bs) { bs = v; pair = { a, b }; } }
+    pair = pair || { a: hub, b: ok.find(k => k !== hub) };
+  }
+  // for every track, the few dozen ways of being near its place
+  const lists = st.map((s, i) => {
+    const r = rng(c.s.route, 'track', i), [X, Y] = aim[i], like = {}; for (const k of STYLE_IDS) like[k] = r.R(0, 1.3) - (HEAD[k] || 0);
+    // how far from a towards b: usually in between, sometimes past one of them. And how far it drifts along that line while it plays
+    let t = r.R(0.1, 0.55) * c.blend * 1.1; const wild = r.chance(c.beyond * 0.62), past = r.chance(0.6) ? 1 + c.beyond * r.R(0.12, 0.55) : -c.beyond * r.R(0.12, 0.45), m = c.morph * r.R(0.35, 1) * (wild ? 0.35 : 0.6); if (wild) t = past;
+    if (pair) { const A = STYLES[pair.a], B = STYLES[pair.b], dx = B.x - A.x, dy = (B.y - A.y) * 0.7, over = c.beyond * 0.25, x = clamp(((X - A.x) * dx + (Y - A.y) * 0.7 * dy) / (dx * dx + dy * dy || 1), -over, 1 + over); return [1, -1].map(z => ({ ...pair, t0: x - z * m / 2, t1: x + z * m / 2, v: 0 })); }
+    const near = ok.map(k => [k, onMap(STYLES[k].x - X, STYLES[k].y - Y)]).sort((a, b) => a[1] - b[1]).slice(0, 13).map(x => x[0]), out = [];
+    for (const a of c.route === 'one' ? [hub] : near) for (const b of near) {
+      if (a === b) continue; const A = STYLES[a], B = STYLES[b], [x, y] = spot({ a, b }, t), hrd = lerp(A.g.hrd, B.g.hrd, t), md = lerp(A.g.md, B.g.md, t);
+      const v = (onMap(x - X, y - Y) / 6) ** 2 + ((onMap(A.x - B.x, A.y - B.y) - 14) / 11) ** 2 * 0.5 + 5 * apart({ a, b }, 0, { a, b }, 1) ** 2 + ((hrd - s.h) / 0.42) ** 2 * 0.4 + ((md - s.l * 2) / 2.4) ** 2 * 0.35 + like[a] + like[b] * 0.5;
+      out.push({ a, b, t0: t - m / 2, t1: t + m / 2, v }, { a, b, t0: t + m / 2, t1: t - m / 2, v });
+    }
+    return out.sort((x, y) => x.v - y.v).slice(0, 56);
+  });
+  // of those, the ones that make the best chain: the end of a track close to the beginning of the next, and no style worn out
+  const leap = d => 11 * d * d + 70 * Math.max(0, d - 0.45) ** 2, sty = [], cost = (o, i) => { let v = o.v; const p = sty[i - 1], q = sty[i + 1]; if (p) v += leap(apart(p, p.t1, o, o.t0)); if (q) v += leap(apart(o, o.t1, q, q.t0)); if (!pair) sty.forEach((z, j) => { if (j !== i) v += (z.a === o.a && c.route !== 'one' ? 1.5 : 0) + (z.b === o.b ? 0.8 : 0) + (z.a === o.b || z.b === o.a ? 0.5 : 0); }); return v; };
+  for (let k = 0, moved = true; moved && k < 9; k++) { moved = false; lists.forEach((L, i) => { let best = sty[i], bs = best ? cost(best, i) - 1e-9 : 1e9; for (const o of L) if (o !== sty[i]) { const v = cost(o, i); if (v < bs) { bs = v; best = o; } } if (best !== sty[i]) { sty[i] = best; moved = true; } }); }
+  // what somebody has set by hand is laid over the finished route, so that moving one track never moves another. free: how much
+  // the story still has to say about how loud a track is. The further it has been moved, the more it is simply its new style
+  return sty.map((x, i) => {
+    const o = { a: x.a, b: x.b, t0: x.t0, t1: x.t1, free: 1 }, own = spot(o, (o.t0 + o.t1) / 2), pa = c.t(i, 'a'), pb = c.t(i, 'b'); if (pa && STYLES[pa]) o.a = pa; if (pb && STYLES[pb]) o.b = pb; if (o.a === o.b) o.b = pa === o.a && !(pb && STYLES[pb]) && x.a !== o.a ? x.a : ok.find(k => k !== o.a) || 'ambient';
+    for (const k of ['t0', 't1']) { const v = parseFloat(c.t(i, k)); if (isFinite(v)) o[k] = clamp(v, -0.8, 1.8); } const now = spot(o, (o.t0 + o.t1) / 2); o.free = 1 - ramp(onMap(now[0] - own[0], now[1] - own[1]), 4, 28); return o;
+  });
+}
+function lean2(m, c, s, gap = 0) {                 // what the story and the panel do to a style's genes. gap: how much more (or less) energy the story asks for than such a style has by itself
   const g = m.g, add = (k, x) => { g[k] = clamp(g[k] + x, GENES[k][1], GENES[k][2]); }, has = k => g[k] > 0.05, H = (s.h - g.hrd) * 0.3 + c.hard * 0.28;
   add('hrd', H); for (const [k, w] of [['kdrv', 0.7], ['crs', 0.6], ['bdr', 0.7], ['acq', 0.8]]) add(k, H * w + c.drive * 0.3);
   add('md', s.l * 0.95 + c.light * 1.9); add('brt', s.l * 0.12 + c.bright * 0.4); add('padb', s.l * 0.15 + c.bright * 0.35);
@@ -465,6 +503,11 @@ function lean2(m, c, s) {                          // what the story and the pan
   add('vrb', (s.d - 0.45) * 0.35 + c.space * 0.45); add('siz', (s.d - 0.45) * 0.35 + c.space * 0.4); add('dly', (s.d - 0.45) * 0.15 + c.echo * 0.45); add('dfb', c.echo * 0.2);
   add('wid', (c.width - 0.85) * 0.7); add('tap', (c.tape - 0.12) * 0.8); add('crm', (c.damage - 0.1) * 0.6); add('stu', (c.damage - 0.15) * 0.5);
   if (has('acd') || c.acid > 0.25) add('acd', c.acid * 0.6); add('vox', c.voices * 0.45); add('tex', (s.d - 0.4) * 0.25 + c.texture * 0.5); if (has('pmp')) add('pmp', c.pump * 0.5);
+  // the band stays the same: it plays under its breath, or at full stretch
+  const calm = m.calm = ramp(-gap, 0.12, 0.72), rise = Math.max(ramp(gap, 0.12, 0.72), s.peak ? 0.5 * (1 - calm) : 0);
+  if (calm) { for (const k of ['kick', 'snl', 'hat', 'shk', 'ride', 'brk', 'prc', 'crs', 'fil', 'gho']) g[k] *= 1 - 0.8 * calm; for (const k of ['kdrv', 'bdr', 'hrd', 'acd', 'bwb', 'stu', 'pmp']) g[k] *= 1 - 0.5 * calm; g.drp *= 1 - calm; g.hr *= 1 - 0.4 * calm; add('pad', 0.35 * calm); add('bln', 0.3 * calm); add('chl', 0.3 * calm); add('vrb', 0.22 * calm); add('siz', 0.2 * calm); add('led', -0.12 * calm); add('lay', -0.1 * calm); add('lou', -0.24 * calm); }
+  if (rise) { for (const [k, w] of [['kick', 0.2], ['snl', 0.15], ['hat', 0.15], ['bas', 0.12], ['drm', 0.12], ['fil', 0.2], ['chd', 0.12]]) if (has(k)) add(k, w * rise); add('drp', 0.45 * rise); add('lay', 0.2 * rise); add('led', 0.12 * rise); add('brt', 0.08 * rise); add('hrd', 0.06 * rise); add('lou', 0.16 * rise); }
+  if (s.peak) g.lay = Math.max(g.lay, 1.05 + Math.min(0, c.layers) * 0.4);      // at the height of the album everybody plays, however gentle the style
   if (has('bas')) add('bas', c.low * 0.2); if (has('kick')) add('kick', c.low * 0.12); add('swing', c.swing * 0.25); add('lay', (s.e - 0.5) * 0.18 + c.layers * 0.4); if (g.drp > 0.05) add('drp', (c.drama - 1) * 0.6);
   g.blk = clamp(g.blk * Math.pow(2, (c.patience - 0.5) * 1.3), 6, 44); add('fil', (c.fills - 1) * 0.6); add('lou', (s.e - 0.5) * 0.16 * c.contrast); if (has('pad')) add('pad', (s.d - 0.45) * 0.2);
   return m;
@@ -510,9 +553,9 @@ function plan(rec) {
   const notes = theme.line.ev.filter((e, i, a) => !i || a[i - 1].idx !== e.idx), alienName = rng(c.s.harmony, 'alien').pick(Object.keys(ALIEN)), trs = [];
   for (let i = 0; i < N; i++) {
     const s = { ...st[i] }, pe = parseFloat(c.t(i, 'e')); if (isFinite(pe)) s.e = clamp(pe, 0, 1);
-    const roll = c.t(i, 'seed') || '', tr = { i, st: s, e: s.e, h: s.h, l: s.l, d: s.d, chapter: s.name, sty: sty[i], peak: s.peak, pos: i === 0 ? 0 : s.peak ? 2 : i === N - 1 ? 4 : i < peakAt ? 1 : 3 };
+    if (isFinite(pe)) sty[i].free = 1; const roll = c.t(i, 'seed') || '', tr = { i, st: s, e: s.e, h: s.h, l: s.l, d: s.d, chapter: s.name, sty: sty[i], peak: s.peak, pos: i === 0 ? 0 : s.peak ? 2 : i === N - 1 ? 4 : i < peakAt ? 1 : 3 };
     tr.key = k => c.s[k] + '/' + k + '/t' + i + '/' + roll;
-    const cache = {}; tr.at = p => { const q = Math.round(clamp(p, 0, 1) * 24); return cache[q] || (cache[q] = lean2(blend([[tr.sty.a, 1 - lerp(tr.sty.t0, tr.sty.t1, q / 24)], [tr.sty.b, lerp(tr.sty.t0, tr.sty.t1, q / 24)]], c.exag), c, s)); };
+    const cache = {}; tr.at = p => { const q = Math.round(clamp(p, 0, 1) * 24); if (cache[q]) return cache[q]; const x = lerp(tr.sty.t0, tr.sty.t1, q / 24); return cache[q] = lean2(blend([[tr.sty.a, 1 - x], [tr.sty.b, x]], c.exag), c, s, (s.e - ramp(spot(tr.sty, x)[0], 4, 92)) * tr.sty.free); };
     tr.mix = tr.at(0.5); tr.g = tr.mix.g; trs.push(tr);
   }
   // tempo: the style's own, pulled towards simple ratios of one common pulse
@@ -538,7 +581,7 @@ function plan(rec) {
     t.form = formKind(c, t, rng(t.key('shape'), 'kind'));
   }
   layTime(c, trs, notes);
-  const album = { c, theme, arc: ARCS[c.arc], tracks: trs, dur: trs.dur, peakAt }; album.title = makeWords(c, trs);
+  const album = { c, theme, home: { x: c.hx, y: c.hy, reach: reachOf(c), near: nearestTo(c.hx, c.hy) }, arc: ARCS[c.arc], tracks: trs, dur: trs.dur, peakAt }; album.title = makeWords(c, trs);
   return album;
 }
 
@@ -598,5 +641,5 @@ const edges = (al, t) => {
   return { inn: a && a.k === 'fade' ? a.fade * 0.75 : a && a.k === 'mix' ? bars(0, a.over) * 0.35 : t.i === 0 && t.e < 0.4 ? 3 : 0, out: z.k === 'fade' ? z.fade : z.k === 'mix' ? bars(t.bars - z.over + swapAt(z.over), t.bars) : z.k === 'end' ? Math.min(12, t.len * 0.1) : 0 };
 };
 const faded = x => x < 0.5 ? x * 1.44 : 0.72 + (x - 0.5) * 0.56;                 // two tracks half way through a fade are both at 0.72, so that together they are as loud as one
-Object.assign(ALBUM, { edges, swapAt, faded, Rng, rng, hash, code, clamp, lerp, ramp, mod, sum, PARAMS, SEEDS, ARCS, MODES, ALIEN, NOTE, TREATS, IDEAS, FORMS, FORM_NAMES, resolve, plan, SHY, semi, snap, fold, inChord, progressions, eight, tension, sayStyle, keyName, meterName, optionsOf, paramById: byId, CELLS, lean });
+Object.assign(ALBUM, { edges, swapAt, faded, Rng, rng, hash, code, clamp, lerp, ramp, mod, sum, PARAMS, SEEDS, ARCS, MODES, ALIEN, NOTE, TREATS, IDEAS, FORMS, FORM_NAMES, resolve, plan, route: c => chooseStyles(c, dealArc(c)), apart, walk, onMap, spot, nearestTo, semi, snap, fold, inChord, progressions, eight, tension, sayStyle, keyName, meterName, optionsOf, paramById: byId, CELLS, lean });
 })(typeof window === 'undefined' ? globalThis : window);

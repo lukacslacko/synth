@@ -22,10 +22,10 @@ To change the taste of it, edit `STYLES` (who plays what), `PATCH` (the instrume
 
 ## The album in `album/`
 
-Open `album/index.html`. The seed decides everything: length, story, theme, keys, styles, sounds, titles. Whatever you change by hand is kept with the seed in the address bar, so the link is the whole album and Back undoes. Nine dice reroll one part each (the theme, the route through the styles, the drums, and so on) and leave the rest alone. Tracks can be dragged across the map of styles, changed one by one, and saved as WAV.
+Open `album/index.html`. The seed decides everything: length, story, theme, keys, styles, sounds, titles. Whatever you change by hand is kept with the seed in the address bar, so the link is the whole album and Back undoes. Nine dice reroll one part each (the theme, the route through the styles, the drums, and so on) and leave the rest alone. The ringed dot on the map of styles is the album's home: the story moves the tracks around it in short steps, each style chosen to follow well from the one before, and what a step cannot say is said by playing the same style more quietly or with more force. Drag the dot to move the whole album, or a numbered track to move only that one. Tracks can also be changed one by one, and saved as WAV.
 
 - `styles.js`: the 65 styles as vectors, and how they blend and extrapolate
-- `plan.js`: seed to story, theme, route, keys, forms and exact lengths
+- `plan.js`: seed to story, theme, home and route on the map of styles, keys, forms and exact lengths
 - `compose.js`: the score, worked out before anything sounds
 - `dsp.js`, `sound.js`, `player.js`: samples made in background threads, instruments that can be crossed, a mixer per track, loudness, playback, WAV
 - `view.js`, `app.js`: the picture, drawn from the same score that is played, and the page

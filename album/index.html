@@ -71,6 +71,7 @@
   .atlas { position: relative; min-width: 0; } .atlas .bar { display: flex; align-items: baseline; gap: 12px; padding: 0 2px; } .atlas .bar b { font-size: 15px; font-weight: 700; font-stretch: 112%; } .atlas .bar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink2); font-size: 12px; }
   #map { display: block; width: 100%; height: clamp(166px, 24vh, 290px); touch-action: none; user-select: none; -webkit-user-select: none; } .atlas.shut #map { display: none; }
   .st text { paint-order: stroke; stroke: var(--face); stroke-width: 3px; stroke-linejoin: round; } .st { cursor: pointer; fill: #454c4f; font-weight: 500; font-stretch: 84%; outline: none; } .st.used { fill: #000; font-weight: 700; } .st:hover { fill: #000; } .st:hover text { text-decoration: underline; } .st:focus-visible rect { stroke: #000; stroke-width: 2; } .st.off { opacity: .5; } .st.off text { text-decoration: line-through; }
+  .home { cursor: grab; } .home.held { cursor: grabbing; } .home .grip { fill: transparent; } .home .ring { fill: var(--face); stroke: #000; stroke-width: 2; } .home .dot { fill: #000; } .home:hover .ring { fill: #fff; } .ground { fill: #fff; opacity: .2; pointer-events: none; }
   .leg { fill: none; stroke: #101314; stroke-width: 1.3; opacity: .55; } .tr { cursor: grab; } .tr .num { fill: #fff; font-weight: 700; font-stretch: 85%; } .tr circle { stroke: var(--face); stroke-width: 1.5; } .tr.on circle { stroke: #000; stroke-width: 2; } .axis { stroke: #000; stroke-width: 1; stroke-dasharray: 2 3; }
   .card { position: absolute; z-index: 5; width: 236px; padding: 10px 12px 12px; border: 1.5px solid #000; border-radius: 6px; background: #eef0ef; box-shadow: 0 6px 18px rgba(0,0,0,.3); } .card[hidden] { display: none; } .card b { font-size: 15px; font-stretch: 108%; } .card p { margin: 1px 0 8px; color: var(--ink2); } .card .btn { width: 100%; margin-top: 5px; }
 
@@ -116,7 +117,7 @@
     <ul class="legend" id="legend"></ul>
   </section>
   <section class="atlas" id="atlas" aria-label="Map of styles">
-    <div class="bar"><b>Styles</b><span>Calm on the left, furious on the right. Straight beats at the top, broken ones at the bottom. Drag a numbered track anywhere, even past a style.</span><button class="link" type="button" id="fold">Hide map</button></div>
+    <div class="bar"><b>Styles</b><span>Calm on the left, furious on the right. Straight beats at the top, broken ones at the bottom. Drag the ringed dot to move the whole album, or a number to move one track.</span><button class="link" type="button" id="fold">Hide map</button></div>
     <svg id="map" role="group" aria-label="Styles, and where each track lies between them"></svg>
     <div class="card" id="card" hidden></div>
   </section>
