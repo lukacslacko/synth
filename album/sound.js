@@ -19,9 +19,9 @@ const Pool = {
     try { const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' })); for (let i = 0; i < Math.min(3, Math.max(1, (navigator.hardwareConcurrency || 4) - 2)); i++) { const w = new Worker(url); w.onmessage = e => { const j = w.job; w.job = null; this.idle.push(w); if (j) j.ok(e.data.out); this.next(); }; w.onerror = e => { e.preventDefault(); this.fail(w); }; this.idle.push(w); this.n++; } } catch (e) { this.n = 0; }
   },
   fail(w) { this.n--; const j = w.job; w.job = null; this.idle = this.idle.filter(x => x !== w); if (j) this.queue.unshift(j); this.next(); },
-  run(fn, seed, args, rush) { this.start(); return new Promise(ok => { const j = { id: 0, fn, seed, args, ok }; if (rush) this.queue.unshift(j); else this.queue.push(j); this.next(); }); },
+  run(fn, seed, args, rush, give = []) { this.start(); return new Promise(ok => { const j = { id: 0, fn, seed, args, ok, give }; if (rush) this.queue.unshift(j); else this.queue.push(j); this.next(); }); },
   next() {
-    if (this.n > 0) { while (this.idle.length && this.queue.length) { const w = this.idle.pop(), j = this.queue.shift(); w.job = j; w.postMessage({ id: 0, fn: j.fn, seed: j.seed, args: j.args }); } return; }
+    if (this.n > 0) { while (this.idle.length && this.queue.length) { const w = this.idle.pop(), j = this.queue.shift(); w.job = j; w.postMessage({ id: 0, fn: j.fn, seed: j.seed, args: j.args }, j.give); } return; }
     if (this.slow || !this.queue.length) return; this.slow = true; this.local = this.local || root.DSP(...shops()); setTimeout(() => { this.slow = false; const j = this.queue.shift(); if (j) j.ok(this.local(j.fn, j.seed, j.args)); this.next(); }, 0);
   },
 };
@@ -33,7 +33,7 @@ const Bank = {
     const k = this.key(fn, seed, args); if (this.got.has(k)) return null; if (this.wait.has(k)) return this.wait.get(k);
     const p = Pool.run(fn, seed, args, rush).then(ch => { const tie = ch[ch.length - 1].length === 2 ? ch.pop() : null, b = new AudioBuffer({ length: ch[0].length, numberOfChannels: ch.length, sampleRate: fn === 'room' ? args[4] : SR }); ch.forEach((d, i) => b.copyToChannel(d, i)); if (tie) b.tie = [tie[0] / SR, tie[1] / SR]; this.got.set(k, b); this.wait.delete(k); return b; }); this.wait.set(k, p); return p;
   },
-  drop(keep) { for (const k of this.got.keys()) if (/^(drum|bred|inst|word|sky|call)/.test(k) && !keep.has(k)) this.got.delete(k); },
+  drop(keep) { for (const k of this.got.keys()) if (/^(drum|bred|inst|word|sky|call)/.test(k) && !keep.has(k) && !(this.held && this.held.has(k))) this.got.delete(k); },
 };
 const BASES = [33, 45, 57, 69, 81, 93], near = m => BASES[clamp(Math.round((m - 33) / 12), 0, 5)];      // one table per octave, played at most half an octave from home
 
@@ -341,8 +341,8 @@ class Engine {
 async function renderAudio(al, from, to, o = {}) { // returns an AudioBuffer of album time from..to
   const rate = o.rate || SR, q = Math.max(0, Math.floor((from - (o.pre ?? 6)) * rate / 128)), base = q * 128 / rate, len = to - base, ctx = new OfflineAudioContext(2, Math.ceil(len * rate), rate), M = o.raw ? null : master(ctx), dest = M ? M.in : ctx.createGain(); if (M) M.out.connect(ctx.destination); else dest.connect(ctx.destination);
   const list = al.tracks.filter(t => (o.only === undefined || o.only === t.i) && t.start < to && t.start + t.len + TAIL > base); for (const t of list) { ALBUM.compose(al, t); await stock(t, rate, o.rush); }
-  const e = new Engine(ctx, al, dest, { faders: o.faders, only: o.only }), step = 0.8; e.begin(base, 0); e.pump(base + step * 1.5);
-  if (ctx.suspend) for (let x = step; x < len - 0.05; x += step) ctx.suspend(x).then(() => { e.pump(base + x + step * 1.5); ctx.resume(); }); else e.pump(to);
+  const e = new Engine(ctx, al, dest, { faders: o.faders, only: o.only }), step = 0.8; let gone = false; e.begin(base, 0); e.pump(base + step * 1.5);
+  if (ctx.suspend) for (let x = step; x < len - 0.05; x += step) ctx.suspend(x).then(() => { if (!gone && o.off && o.off()) { gone = true; e.stop(); } if (!gone) e.pump(base + x + step * 1.5); ctx.resume(); }); else e.pump(to);      // off: nobody wants this any more, and the rest runs through as silence
   const buf = await ctx.startRendering(); return { buf, skip: Math.round(from * rate) - q * 128 };
 }
 function loudness(buf, skip = 0) {                 // K-weighted, gated: ITU-R BS.1770, near enough

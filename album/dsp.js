@@ -115,6 +115,8 @@ function DSP(...more) {                            // more: further workshops (m
     // waits: the delays that carry the sound on after this. As each of them takes over, the room itself gives up as much power, so that together they fade evenly
     room: (sec, dec, dark, pre, rate, waits) => [0, 1].map(() => { let y = 0; const d = new Float32Array(Math.round((waits ? Math.max(...waits) + pre * 1.2 : sec) * rate)), from = Math.round(pre * rate * R(0.8, 1.2)); for (let i = from; i < d.length; i++) { const t = i / rate, a = exp(-t * dark) * 0.75 + 0.06; y += a * (nz() - y); d[i] = y / Math.sqrt(a) * exp(-t / dec) * (waits ? Math.sqrt(waits.filter(w => i - from < w * rate).length / waits.length) : Math.min(1, (d.length - i) / 2000)); } return d; }),
   };
+  // for the Android app: a stretch of music as 16-bit samples, with a little noise under them, 32 bytes of room for a header, and the beginning blended with what the stretch before had there
+  OUT.pcm = (L, R, was) => { const n = L.length, m = was ? was.length / 2 : 0, out = new Int16Array(2 * n + 16), put = (i, x) => { x = Math.round(x * 32767 + rnd() - rnd()); out[i] = x < -32768 ? -32768 : x > 32767 ? 32767 : x; }; for (let i = 0; i < n; i++) { let l = L[i], r = R[i]; if (i < m) { const x = (i + 0.5) / m; l = l * x + was[2 * i] * (1 - x); r = r * x + was[2 * i + 1] * (1 - x); } put(2 * i + 16, l); put(2 * i + 17, r); } return [out]; };
   const norm = (a, midi) => { let s = 0; const f = mtof(midi); for (let h = 1; h < 60; h++) s = Math.max(s, a(h, h * f)); return s || 1; };
   const TOOLS = { SR, TAU, clamp, lerp, ramp, mtof, rnd, nz, R, pick, chance, svf, saw, fft }; for (const m of more) Object.assign(OUT, m(TOOLS));
   return (fn, s, args) => { seed = s | 0; return OUT[fn](...args); };
