@@ -3,8 +3,8 @@
 //
 //   recipe   { seed, pins }. Every setting has a value drawn from the seed; pins are the ones a person has fixed by hand
 //   arc      a story of seven to ten stations, each with an energy, a light, a harshness, a depth and a brokenness
-//   theme    one tune, the best of several hundred drafts. The whole album is made of it, and also shaped by it: the keys and
-//            the lengths of the tracks follow its notes, so the album is the theme played once, very slowly
+//   theme    one tune (tune.js). The whole album is made of it, and also shaped by it: the keys and the lengths of the tracks
+//            follow its notes, so the album is the theme played once, very slowly
 //   home     one point on the map of styles where the album lives. The story moves the tracks around it, in short steps
 //   route    where each track sits between (or beyond) two styles of the atlas, each chosen to follow well from the one before
 //   form     sections and bars, fitted so that the album lasts exactly as long as it was asked to
@@ -57,10 +57,11 @@ P('nested', 'Follow the theme', 0, 1, 0.01, r => r.R(0.55, 1), pct, 'The keys an
 P('gaps', 'Silence between', 0, 1, 0.01, r => r.pick([0.05, 0.15, 0.25, 0.4]), pct, 'At 0 every track flows or mixes into the next. At 100% they stand apart.');
 
 group = 'Theme';
-P('notes', 'Notes in the motif', 3, 9, 1, r => r.pick([4, 4, 5, 5, 6, 7]), v => v, 'The motif is the cell the theme grows from.');
-P('leap', 'Leaps', 0, 1, 0.01, r => r.R(0.2, 0.8), pct, 'Low: the tune moves by step. High: it jumps.');
-P('sync', 'Syncopation', 0, 1, 0.01, r => r.R(0.25, 0.85), pct, 'Low: the tune sits on the beat. High: it leans away from it.');
-P('span', 'Range', 5, 19, 1, r => 8 + r.int(8), v => v + ' st', 'Distance from the lowest to the highest note, in semitones.');
+P('notes', 'Notes in a phrase', 3, 9, 1, r => r.pick([4, 4, 5, 5, 6, 6, 7]), v => v, 'How many notes the first phrase has. A phrase is two bars, and the theme grows from it.');
+P('breath', 'Rests', 0, 1, 0.01, r => r.R(0.35, 0.9), pct, 'How long the tune breathes between its phrases. Low: it sings on. High: a phrase, a silence, a phrase.');
+P('leap', 'Leaps', 0, 1, 0.01, r => r.R(0.15, 0.7), pct, 'Low: the tune moves by step. High: it jumps.');
+P('sync', 'Syncopation', 0, 1, 0.01, r => r.R(0.15, 0.8), pct, 'Low: the tune sits on the beat. High: it leans away from it.');
+P('span', 'Range', 5, 19, 1, r => 8 + r.int(6), v => v + ' st', 'Distance from the lowest to the highest note, in semitones.');
 P('presence', 'Presence', 0, 1, 0.01, r => r.R(0.55, 0.95), pct, 'How often, and how openly, the theme is heard.');
 P('mutate', 'Mutation', 0, 1, 0.01, r => r.R(0.4, 0.9), pct, 'How far the theme is bent on its way through the album.');
 P('shadow', 'Shadow', 0, 1, 0.01, r => r.R(0.3, 0.85), pct, 'A dark counter-theme made from the theme upside down. It takes over in the harsh places and fights the theme at the climax.');
@@ -74,7 +75,8 @@ P('roam', 'Key travel', 0, 1, 0.01, r => r.R(0.35, 0.95), pct, 'How far from hom
 P('tuning', 'Strange tunings', 0, 1, 0.01, r => Math.pow(r.next(), 2.6) * 0.65, pct, 'Chance of scales that no piano has: pure ratios, seven equal steps, quarter tones, the overtone series.');
 
 group = 'Styles';
-const homeOf = c => { const S = STYLES[rng(c.seed, 'home').pick(STYLE_IDS)]; return [50 + (S.x - 50) * 0.88, 50 + (S.y - 50) * 0.9]; };      // any style may be home, moved in from the edge so that there is room on every side
+const FIRST = STYLE_IDS.slice(0, 65), LATER = STYLE_IDS.slice(65);      // styles that joined later take their share of the seeds without moving the homes of the others
+const homeOf = c => { const r = rng(c.seed, 'home'), k = r.pick(FIRST), S = STYLES[r.chance(LATER.length / STYLE_IDS.length) ? r.pick(LATER) : k]; return [50 + (S.x - 50) * 0.88, 50 + (S.y - 50) * 0.9]; };      // any style may be home, moved in from the edge so that there is room on every side
 P('hx', 'Calm to furious', 0, 100, 0.5, (r, c) => Math.round(homeOf(c)[0] * 2) / 2, v => Math.round(v) + '%', 'Where the album is at home on the map, from left to right. Dragging the home mark on the map does the same.');
 P('hy', 'Straight to broken', 0, 100, 0.5, (r, c) => Math.round(homeOf(c)[1] * 2) / 2, v => Math.round(v) + '%', 'Where the album is at home on the map, from top to bottom. Dragging the home mark on the map does the same.');
 P('reach', 'Reach', 0, 1, 0.01, r => r.R(0.2, 0.45), pct, 'How far from home the story may carry a track. It gets there in short steps, so that one track always leads to the next.');
@@ -84,7 +86,7 @@ P('beyond', 'Push past', 0, 1, 0.01, r => r.R(0.25, 0.9), pct, 'How often, and h
 P('morph', 'Drift', 0, 1, 0.01, r => r.R(0.15, 0.75), pct, 'How much a track changes style between its first bar and its last.');
 P('exag', 'Exaggerate', 0.2, 2, 0.01, r => r.R(0.95, 1.35), pct, 'Below 100% styles fade towards the average of all of them; above, each becomes a caricature of itself.');
 P('hard', 'Gentle to brutal', -1, 1, 0.01, r => r.R(-0.3, 0.45), off, 'Makes every track softer or harsher than its style is, wherever it is on the map.');
-P('odd', 'Strange ideas', 0, 1, 0.01, r => r.R(0.35, 0.95), pct, 'Chance that a track is built on an unusual idea: bells rung in permutations, a tempo that never stops rising, two clocks at once.');
+P('odd', 'Strange ideas', 0, 1, 0.01, r => r.R(0.15, 0.85), pct, 'Chance that a track is built on an unusual idea: bells rung in permutations, a tempo that never stops rising, two clocks at once.');
 
 group = 'Rhythm';
 P('tempo', 'Tempo', 0.55, 1.7, 0.01, r => r.R(0.96, 1.05), v => '×' + v.toFixed(2), 'Multiplies the tempo of every track.');
@@ -202,92 +204,18 @@ const inChord = (idx, ch) => { const k = mod(idx - ch.deg, 7); return k === 0 ||
 const snap = (idx, ch) => { for (const d of [0, -1, 1, -2, 2]) if (inChord(idx + d, ch)) return idx + d; return idx; };
 const fold = (m, lo) => lo + mod(m - lo, 12);
 
-function modeFor(c, i, md, r, wantAlien, alienName) {
+function modeFor(c, i, md, r, wantAlien, alienName, joy = 0) {
   const pin = c.t(i, 'mode');
   if (pin && (MODES[pin] || ALIEN[pin])) { const m = (MODES[pin] || ALIEN[pin]); return { name: pin, sc: m[0], b: m[1], alien: !!ALIEN[pin] }; }
   if (wantAlien) return { name: alienName, sc: ALIEN[alienName][0], b: ALIEN[alienName][1], alien: true };
   const exotic = ['harmonic minor', 'Phrygian dominant', 'Hungarian minor', 'double harmonic', 'melodic minor', 'Lydian dominant'];
-  const name = r.best(Object.keys(MODES), k => -Math.abs(MODES[k][1] - md) - (exotic.includes(k) ? 0.4 : 0) - (k === 'locrian' ? 1.3 : 0) + r.R(0, 0.9));
+  const name = r.best(Object.keys(MODES), k => -Math.abs(MODES[k][1] - md) - (exotic.includes(k) ? 0.4 + 2 * joy : 0) - (k === 'locrian' ? 1.3 + joy : k === 'phrygian' || k === 'lydian' ? 1.1 * joy : 0) + r.R(0, 0.9));
   return { name, sc: MODES[name][0], b: MODES[name][1], alien: false };
 }
 
-// ---------- the theme. Several hundred eight-bar tunes are drafted from a motif, and the one that scores best as a tune is kept.
-// Rhythm cells are onsets in sixteenths; those longer than a bar run over two
-const CELLS = ['0 8 12', '0 6 12', '0 3 6', '0 6 8', '0 4 8', '0 10 12', '0 3 8', '0 12 14', '2 6 12', '4 8 12', '0 7 10',
-  '0 4 8 12', '0 3 6 12', '0 6 8 12', '0 3 8 11', '0 6 10 12', '0 2 4 8', '0 3 6 10', '0 4 6 12', '0 8 10 12', '2 4 8 12', '0 7 10 12', '0 3 4 8', '0 3 10 12', '0 6 9 12',
-  '0 3 6 8 12', '0 4 6 8 12', '0 3 6 10 12', '0 2 4 8 12', '0 6 8 10 12', '0 3 6 9 12', '0 2 6 8 12', '0 4 7 10 12', '0 3 8 10 14', '2 4 6 10 12', '0 3 6 11 14', '0 1 4 8 11',
-  '0 3 6 8 11 14', '0 2 4 7 10 12', '0 3 6 9 12 14', '0 4 6 8 10 12', '0 2 4 8 10 12', '2 4 6 10 12 14', '0 3 4 8 11 12', '0 1 4 6 8 12', '0 3 5 8 11 13', '0 2 5 8 10 13',
-  '0 2 4 6 8 10 12', '0 2 3 6 8 10 12', '0 3 4 7 8 11 12', '0 2 4 6 9 12 14', '0 3 6 7 10 12 14', '0 2 3 6 8 10 11 14', '0 3 4 7 8 11 12 14', '0 2 4 6 8 10 12 14', '0 1 3 6 8 9 11 14', '0 2 3 4 6 8 10 12 14', '0 1 3 4 6 8 10 12 14',
-  '0 8 16', '0 12 16', '0 6 16 22', '0 12 16 28', '0 8 12 16', '0 6 12 20', '0 14 16 24', '0 6 12 16 22', '0 10 12 16 26', '0 4 8 16 24', '0 3 6 16 22', '0 8 16 20 24', '0 6 12 16 22 28', '0 3 6 16 19 22', '0 4 8 16 20 28', '0 3 6 12 16 19 22', '0 4 6 12 16 20 22 28', '0 3 6 9 12 16 24'].map(s => s.split(' ').map(Number));
-const TAILS = [[0, 4, 8], [0, 3, 6], [0, 6, 8], [0, 8], [0, 3, 6, 8], [0, 12], [0, 6], [0, 4, 6, 8]];
-const lean = c => sum(c.map(s => s % 4 === 0 ? (s % 8 === 0 ? 0 : 0.12) : s % 2 === 0 ? 0.55 : 1)) / c.length;
-function contour(r, n, leap) {                     // a walk with a shape, and one interval in it to remember it by
-  const kind = r.pick(['arch', 'arch', 'valley', 'fall', 'fall', 'rise', 'zig', 'gap', 'pivot']), o = [0], sig = 1 + r.int(Math.max(1, n - 1)), big = r.pick(leap < 0.35 ? [2, 3, 3] : leap < 0.7 ? [3, 4, 4, 3] : [4, 5, 7, 4]);
-  for (let i = 1; i < n; i++) {
-    const f = i / n; let dir = kind === 'arch' ? (f < 0.55 ? 1 : -1) : kind === 'valley' ? (f < 0.5 ? -1 : 1) : kind === 'fall' ? -1 : kind === 'rise' ? 1 : kind === 'zig' ? (i % 2 ? 1 : -1) : kind === 'gap' ? (i === 1 ? 1 : -1) : 1;
-    if (r.chance(0.16)) dir = -dir;
-    if (kind === 'pivot') { o.push(i % 2 ? r.pick([1, 2, 3, 4, -1, -2]) : 0); continue; }
-    const st = (kind === 'gap' ? i === 1 : i === sig) ? big : r.chance(0.1) ? 0 : r.chance(leap * 0.3) ? 2 : 1;
-    o.push(o[i - 1] + dir * st);
-  }
-  return o;
-}
-function draftTheme(r, c) {
-  const want = c.notes, cell = r.weigh2 ? null : null;
-  const pool = CELLS.map(x => [x, Math.exp(-Math.abs(x.length - want) * 1.6 - Math.abs(lean(x) - c.sync * 0.75) * 5)]); let q = r.next() * sum(pool.map(p => p[1])), a = CELLS[0]; for (const [x, w] of pool) if ((q -= w) <= 0) { a = x; break; }
-  const len = a[a.length - 1] >= 16 ? 2 : 1, shape = contour(r, a.length, c.leap), start = r.pick([0, 0, 2, 4, 4, 7]), bars = Array.from({ length: 8 }, () => []);
-  const put = (bar, cellX, shapeX, base) => { const L = cellX[cellX.length - 1] >= 16 ? 32 : 16; cellX.forEach((s, i) => { const nx = i + 1 < cellX.length ? cellX[i + 1] : L, b = bar + (s >> 4); if (b < 8) bars[b].push({ s: s % 16, len: Math.min(nx - s, 10), idx: base + shapeX[i] }); }); };
-  const cad = (bar, target) => { const t = r.pick(TAILS), from = bars[bar - 1].length ? bars[bar - 1][bars[bar - 1].length - 1].idx : start, k = t.length; put(bar, t, t.map((_, i) => i === k - 1 ? target : Math.round(lerp(from, target, (i + 1) / k)) + (i % 2 ? r.pick([0, 1, -1]) : 0)), 0); const e = bars[bar][bars[bar].length - 1]; e.len = 16 - e.s; };
-  const alt = shape.slice(); alt[alt.length - 1] += r.pick([-2, -1, 1, 2]); if (alt.length > 3 && r.chance(0.4)) alt[alt.length - 2] += r.pick([-1, 1]);
-  const seq = r.pick([-1, 1, -2, 2, 3]), high = r.pick([2, 3, 4, 4]), home = r.pick([0, 0, 0, 7, 2, 4]), half = r.pick([4, 1, 4, 3, 6, -1]);
-  if (len === 1) {
-    const form = r.pick(['a A b c a A d e', 'a A a c a A d e', 'a s b c a s d e', 'a b a c a b d e', 'a A s c A a d e']).split(' ');
-    const tail = a.slice(Math.floor(a.length / 2)), frag = tail.length > 1 ? tail.map(s => s - tail[0]).concat(tail.map(s => s - tail[0] + 8)).filter((s, i, z) => s < 16 && z.indexOf(s) === i).sort((x, y) => x - y) : a, fs = frag.map((_, i) => shape[i % shape.length] + (i >= tail.length ? seq > 0 ? 1 : -1 : 0));
-    form.forEach((k, b) => { if (k === 'a') put(b, a, shape, start); else if (k === 'A') put(b, a, alt, start); else if (k === 's') put(b, a, shape, start + seq); else if (k === 'b') put(b, frag, fs, start + (r.chance(0.5) ? 1 : -1)); else if (k === 'c') cad(b, half); else if (k === 'd') put(b, a, shape, start + high); else cad(b, home); });
-  } else {
-    put(0, a, shape, start); const second = r.pick(['a', 's', 'alt']);
-    put(2, a, second === 'alt' ? alt : shape, start + (second === 's' ? seq : 0)); put(4, a, shape, start + (r.chance(0.5) ? high : 0)); if (r.chance(0.6)) { bars[6] = []; bars[7] = []; put(6, a.filter(s => s < 16).length > 1 ? a.filter(s => s < 16) : [0, 6, 12], shape, start + high); } else put(6, [0, 6, 12], [high, high + 1, high - 1], start); bars[7] = []; cad(7, home);
-  }
-  for (const b of bars) for (const e of b) { e.strong = e.s % 8 === 0 || e.len >= 4; e.vel = e.s % 4 === 0 ? 1 : 0.86; }
-  return { bars, cell: a, shape, start, len };
-}
-function scoreTheme(d, sc, c) {
-  const flat = d.bars.flatMap((b, i) => b.map(e => ({ ...e, t: i * 16 + e.s, m: semi(sc, e.idx) }))), n = flat.length; if (n < 10) return -99;
-  let v = 0, leaps = 0, same = 0; const hi = Math.max(...flat.map(e => e.m)), lo = Math.min(...flat.map(e => e.m));
-  for (let i = 1; i < n; i++) {
-    const a = flat[i - 1], b = flat[i], j = Math.abs(b.m - a.m), st = Math.abs(b.idx - a.idx);
-    if (j === 0) { same++; if (same > 2) v -= 1.2; } else same = 0;
-    if (st >= 3) { leaps++; const nx = flat[i + 1]; if (nx && Math.sign(nx.idx - b.idx) === Math.sign(b.idx - a.idx) && Math.abs(nx.idx - b.idx) > 1) v -= 0.8; else if (nx) v += 0.35; }
-    if (j > 5.5 && j < 6.5) v -= 1.5; if (j > 12.5) v -= 3; if (j > 9.5 && j < 11.5) v -= 1.2;
-  }
-  v = v / n * 9;
-  v -= Math.abs(leaps / n - (0.05 + 0.34 * c.leap)) * 6;
-  v -= Math.abs(hi - lo - c.span) * 0.22;
-  const top = flat.filter(e => e.m === hi); v -= (top.length - 1) * 0.12; if (top.some(e => e.t >= 64 && e.t < 112)) v += 1.1;          // one summit, in the last third
-  const pcs = new Set(flat.map(e => mod(e.idx, 7))); v -= Math.abs(pcs.size - 5.6) * 0.3;
-  const on = flat.filter(e => e.strong), good = on.filter(e => [0, 2, 4].includes(mod(e.idx, 7))).length / Math.max(1, on.length); v += good * 2;
-  v -= Math.abs(n - (18 + c.notes * 3)) * 0.05;
-  v -= flat.filter(e => e.idx < -3 || e.idx > 11).length * 0.5;
-  const g = d.shape, u = new Set(g).size; v += Math.min(u, 4) * 0.25; if (u < 3) v -= 1.2;                                               // a motif of one note is not a motif
-  const last = d.bars[7][d.bars[7].length - 1]; v += last && [0, 2, 4].includes(mod(last.idx, 7)) ? 0.8 : -1;
-  v -= Math.abs(lean(d.cell) - c.sync * 0.75) * 1.5 + Math.abs(d.cell.length - c.notes) * 0.7;
-  return v;
-}
-function makeTheme(c) {
-  const r = rng(c.s.theme, 'theme'), sc = MODES.aeolian[0]; let best = null, bs = -1e9;
-  for (let i = 0; i < 500; i++) { const d = draftTheme(r, c), s = scoreTheme(d, sc, c) + r.R(0, 0.3); if (s > bs) { bs = s; best = d; } }
-  const line = { n: 16, bars: 8, ev: best.bars.flatMap((b, i) => b.map(e => ({ ...e, s: i * 16 + e.s }))) };
-  const germ = line.ev.filter(e => e.s < best.len * 16), t = { ...best, line, germ, score: bs };
-  // the shadow: the motif upside down, squeezed into the hard intervals, in the holes the motif leaves
-  const q = rng(c.s.theme, 'shadow'), taken = new Set(best.cell.map(s => s % 16)), hard = [[1, 6], [6, 12], [1, 12], [3, 6], [-1, 3], [1, 13]], col = q.pick(hard);
-  const cells = [[0, 3, 6], [0, 3, 6, 8, 11, 14], [0, 1, 3, 4, 6, 7], [0, 2, 3, 6, 10], [2, 5, 8, 11, 14], [0, 6, 8, 14], [0, 4, 6, 7, 12, 14], [0, 3, 4, 8, 11, 12], [0, 5, 10, 14], [0, 3, 7, 10, 13]];
-  const pickCell = () => q.best(cells, x => -x.filter(s => taken.has(s) && s).length * 0.5 + q.R(0, 1.6)), a = pickCell(), b = pickCell();
-  const bar = (x, k, end) => x.map((s, i) => { const dir = best.shape[i % best.shape.length] - best.shape[Math.max(0, i % best.shape.length - 1)]; return { s: k * 16 + s, len: Math.min((x[i + 1] ?? 16) - s, 4), idx: 0, semi: end && i === x.length - 1 ? q.pick([12, col[0]]) : dir > 0 ? col[0] : dir < 0 ? (q.chance(0.5) ? col[1] : 0) : 0, vel: s % 4 === 0 ? 1 : 0.88, strong: true }; });
-  t.shadow = { n: 16, bars: 8, shadow: true, ev: [a, a, a, b, a, a, a, b].flatMap((x, k) => bar(x, k, k >= 6)) };
-  return t;
-}
-
-// ---------- harmony: for a given tune, find the chord loops that carry it. A beam search over the chords of the scale
+// ---------- harmony: for a given tune, find the chord loops that carry it. A beam search over the chords of the scale, with a head start for the
+// loops that generations of songs have found to work, and for the chords the tune had in mind
+const LOOPS = { minor: ['0526', '0626', '0265', '0656', '0654', '5600', '5602', '0362', '0356', '0536', '0563', '0056', '0566', '5264', '0346', '3560', '0465', '5634'], major: ['0453', '0534', '5304', '3405', '0345', '0354', '0304', '3450', '5345', '0533', '3054', '1453', '0513', '0634'] };
 function progressions(r, line, sc, slots, o = {}) {
   const triad = d => { const th = semi(sc, d + 2) - semi(sc, d), fi = semi(sc, d + 4) - semi(sc, d); return { th, fi, dim: fi < 6.55, aug: fi > 7.45, maj: th > 3.6 }; };
   const chords = [0, 1, 2, 3, 4, 5, 6].map(deg => ({ deg, maj: false })); if (sc[6] < 10.2 && sc[6] > 9.8 && !triad(4).maj && sc[1] > 1.5) chords.push({ deg: 4, maj: true });
@@ -298,10 +226,15 @@ function progressions(r, line, sc, slots, o = {}) {
   const color = chords.map(ch => { const t = triad(ch.deg); return (t.dim && !ch.maj ? -1.1 : 0) + (t.aug ? -0.9 : 0) + (ch.maj ? -0.25 : 0) + (ch.deg === 0 ? 0.12 : 0) + (o.light || 0) * (t.maj ? 0.3 : -0.1); });
   const moveW = [-0.45, 0.22, 0.12, 0.36, 0.2, 0.32, 0.26], move = (a, b) => moveW[mod(b.deg - a.deg, 7)] + (a.maj && b.deg !== 0 && b.deg !== 5 ? -0.6 : 0);
   let beam = chords.map((ch, i) => ({ p: [i], v: fit[i][0] * 1.5 + color[i] + (ch.deg === 0 ? 0.55 : ch.deg === 5 || ch.deg === 3 ? 0.1 : -0.25) - (ch.maj ? 1 : 0) + r.R(0, 0.35) }));
+  const known = slots >= 4 ? LOOPS[sc[2] > 3.4 ? 'major' : 'minor'] : [], had = o.plan ? Array.from({ length: slots }, (_, k) => { const b = Math.floor(k * 8 / slots); return o.plan.plan[o.plan.slow ? (b >> 1) % 4 : b % 4]; }) : null;
+  const bonus = p => { const d = p.map(i => chords[i].deg), four = slots === 8 ? d.every((x, i) => x === d[i % 4]) || d.every((x, i) => x === d[i - i % 2]) : true, s = (slots === 8 && !d.every((x, i) => x === d[i % 4]) ? d.filter((_, i) => i % 2 === 0) : d.slice(0, 4)).join(''); return (four && known.includes(s) ? 0.55 + 2.4 * (o.joy || 0) : 0) + (had && had.every((x, i) => x === d[i]) ? 0.7 : 0); };
   for (let k = 1; k < slots; k++) {
     const nx = []; for (const b of beam) chords.forEach((ch, i) => { let v = b.v + fit[i][k] * 1.5 + color[i] + move(chords[b.p[k - 1]], ch) + r.R(0, 0.25); if (slots === 8 && k >= 4 && b.p[k - 4] === i) v += 0.22; if (k === slots - 1) v += move(ch, chords[b.p[0]]) * 1.2 + (ch.deg === 0 ? -0.5 : 0) - (ch.maj ? 0 : 0) + (ch.maj ? 0.35 : 0); else if (ch.maj) v -= 0.35; nx.push({ p: [...b.p, i], v }); });
     nx.sort((x, y) => y.v - x.v); beam = nx.slice(0, 90);
   }
+  // the known loops, and the tune's own chords, are always among the candidates, even where the search has passed them by
+  const rate = p => { let v = fit[p[0]][0] * 1.5 + color[p[0]] + (chords[p[0]].deg === 0 ? 0.55 : chords[p[0]].deg === 5 || chords[p[0]].deg === 3 ? 0.1 : -0.25); for (let k = 1; k < slots; k++) v += fit[p[k]][k] * 1.5 + color[p[k]] + move(chords[p[k - 1]], chords[p[k]]) + (slots === 8 && k >= 4 && p[k - 4] === p[k] ? 0.22 : 0); return v + move(chords[p[slots - 1]], chords[p[0]]) * 1.2 + (chords[p[slots - 1]].deg === 0 ? -0.5 : 0); };
+  const ways = known.flatMap(s => { const d = [...s].map(Number); return slots === 8 ? [[...d, ...d], d.flatMap(x => [x, x])] : [d]; }); if (had) ways.push(had); const there = new Set(beam.map(b => b.p.join())); for (const p of ways) if (!there.has(p.join())) { there.add(p.join()); beam.push({ p, v: rate(p) + r.R(0, 0.3) }); } for (const b of beam) b.v += bonus(b.p);
   const seen = new Set((o.avoid || []).map(p => p.join())), out = [];
   for (const b of beam) { const key = b.p.map(i => chords[i].deg + (chords[i].maj ? 'M' : '')); const penal = seen.has(key.join()); if (new Set(b.p).size < Math.min(slots, 3) - (slots > 2 ? 1 : 0)) continue; out.push({ ch: b.p.map(i => chords[i]), key, v: b.v - (penal ? 1.5 : 0) }); }
   out.sort((x, y) => y.v - x.v); return out;
@@ -323,9 +256,11 @@ const TREATS = {
   full:     { name: 'In full', say: 'the theme stated in full', e: 0.72, h: 0.2, pos: [1, 3], open: 1, need: ['led', 0.35] },
   anthem:   { name: 'As an anthem', say: 'the theme in full, harmonised, at full height', e: 0.92, h: 0.25, pos: [2], open: 1.2, need: ['led', 0.3] },
   inverted: { name: 'Upside down', say: 'the theme upside down', e: 0.6, h: 0.35, pos: [1, 3], open: 0.8 },
-  retro:    { name: 'Backwards', say: 'the theme backwards', e: 0.4, h: 0.1, pos: [3, 4], open: 0.7 },
+  retro:    { name: 'Backwards', say: 'the notes of the theme backwards, in its own rhythm', e: 0.4, h: 0.1, pos: [3, 4], open: 0.7 },
+  bones:    { name: 'Its bare bones', say: 'the few long notes that hold the theme up', e: 0.36, h: 0.05, pos: [0, 1, 3, 4], open: 0.75 },
+  trade:    { name: 'Question and answer', say: 'two instruments sharing the theme, one asking and one answering', e: 0.56, h: 0.15, pos: [1, 3], open: 0.95, need: ['led', 0.3] },
   slow:     { name: 'As harmony', say: 'the theme stretched until it becomes the harmony', e: 0.25, h: 0.05, pos: [0, 3, 4], open: 0.5 },
-  shards:   { name: 'In pieces', say: 'the theme in pieces, thrown across the octaves', e: 0.55, h: 0.4, pos: [1, 3], open: 0.6 },
+  shards:   { name: 'In pieces', say: 'the theme in pieces, with silence between them', e: 0.55, h: 0.4, pos: [1, 3], open: 0.6 },
   shadow:   { name: 'Replaced by its shadow', say: 'the shadow in the place of the theme', e: 0.88, h: 0.85, pos: [1, 2], open: 0.8 },
   duel:     { name: 'Against its shadow', say: 'the theme and its shadow fighting over the same bars', e: 0.94, h: 0.65, pos: [2, 1], open: 1 },
   drums:    { name: 'Handed to the drums', say: 'the theme handed to the drums, which know its tune', e: 0.62, h: 0.35, pos: [1, 3], open: 0.5, need: ['prc', 0.25] },
@@ -333,7 +268,7 @@ const TREATS = {
 };
 
 // ---------- unusual ideas a track can be built on. fit(tr) says how well one suits a track
-const beat = t => t.g.kick > 0.45 && t.e > 0.3, calm = t => t.e < 0.45;
+const beat = t => t.g.kick > 0.45 && t.e > 0.3, calm = t => t.e < 0.45, PARTY = { pause: 1.2, accel: 0.7, memory: 0.3, canon: 0.2, halving: 0.2 };      // what can happen to a party without ending it
 const IDEAS = {
   phase:     { name: 'Phasing', say: 'two copies of the motif start together and slip apart by a sixteenth at a time until they meet again', fit: t => 0.6 + t.g.arp * 0.7 - t.h * 0.6 },
   canon:     { name: 'Canon', say: 'the theme follows itself, a few beats behind', fit: t => 0.6 + t.g.led * 0.5 - t.h * 0.3 },
@@ -367,7 +302,8 @@ const beaten = g => Math.max(g.kick, g.brk || 0) > 0.3;
 function formKind(c, t, r) {
   const pin = c.t(t.i, 'form'); if (pin && FORMS[pin]) return pin;
   const w = { ...t.mix.c.form }, beat = beaten(t.g), calm = t.mix.calm; if (calm) { w.swell = (w.swell || 0) + 0.9 * calm; for (const k of ['club', 'strobe', 'asc']) if (w[k]) w[k] *= 1 - calm; } if (w.club) w.club *= 0.4 + c.drama * 0.6; if (beat) w.club = (w.club || 0) + 0.3 * c.drama * ramp(t.e, 0.35, 0.8); for (const k in w) w[k] *= r.R(0.6, 1.4);
-  if (t.peak && beat && c.drama > 0.1) return r.weigh({ club: 0.6 + (w.club || 0), strobe: (w.strobe || 0) + 0.35 * ramp(t.g.hrd, 0.4, 0.9), asc: 0.2 + (w.asc || 0) }, 1.5);      // the height of the album is a climb and a drop, whatever its style is used to
+  if (t.g.joy > 0.5 && t.n === 16) w.go = (w.go || 0) + 0.5 * t.g.joy;
+  if (t.peak && beat && c.drama > 0.1) return r.weigh({ go: (w.go || 0) * 1.3, club: 0.6 * (1 - 0.7 * Math.min(1, t.g.joy)) + (w.club || 0), strobe: (w.strobe || 0) + 0.35 * ramp(t.g.hrd, 0.4, 0.9), asc: 0.2 + (w.asc || 0) }, 1.5);      // the height of the album is a climb and a drop, whatever its style is used to
   return r.weigh(w, 1.5);
 }
 // lift: whether a form that could do without a climax has one
@@ -403,13 +339,19 @@ const FORMS = {
     const m = clamp(Math.round(N / B) - 2, 3, 14), F = []; for (let j = 0; j < m; j++) { const x = j / m; if (m > 5 && j === Math.round(m * 0.68)) F.push(sec('void', B / 2, 0.3)); F.push(sec(j === 0 ? 'intro' : 'groove', B, 0.14 + 0.72 * Math.pow(x, 1.1))); }
     F.push(sec('build', B >= 16 ? 8 : 4, 0.85, { amt: 0.9 }), sec('drop', B, 1, { amt: 1 }), sec('drop', B / 2, 1, { second: true, amt: 1 }), sec('outro', B / 2, 0.22)); return F;
   },
+  go(B, N, g, r) {                                 // no patience at all: the first drop inside a minute, a verse to catch your breath, and up again, each round higher
+    const o = r.pick(['tease', 'tease', 'cold', 'straight']), F = o === 'cold' ? [sec('break', 8, 0.34, { cold: true }), sec('build', 4, 0.75, { amt: 0.8 }), sec('drop', 16, 0.88, { amt: 0.85 })] : o === 'straight' ? [sec('intro', 8, 0.5), sec('groove', 8, 0.62), sec('build', 4, 0.75, { amt: 0.8 }), sec('drop', 16, 0.88, { amt: 0.85 })] : [sec('intro', 8, 0.45), sec('groove', 8, 0.6), sec('break', 8, 0.3), sec('build', r.pick([4, 8]), 0.78, { amt: 0.85 }), sec('drop', 16, 0.9, { amt: 0.88 })];
+    const end = [sec('verse', 8, 0.62), sec('break', 16, 0.24), sec('build', 8, 0.95, { amt: 1 }), sec('drop', 16, 0.97, { amt: 1 }), sec('drop', 16, 1, { second: true, amt: 1, top: true }), sec('outro', 8, 0.42)], have = () => sum(F.map(s => s.bars)) + sum(end.map(s => s.bars));
+    const rounds = [() => [sec('verse', 16, 0.62), sec('break', 8, 0.28), sec('build', 4, 0.8, { amt: 0.88 }), sec('drop', 16, 0.94, { amt: 0.92 })], () => [sec('groove', 8, 0.64), sec('break', 16, 0.24), sec('build', 8, 0.85, { amt: 0.92 }), sec('drop', 16, 0.94, { second: true, amt: 0.94 })], () => [sec('verse', 16, 0.64), sec('void', 2, 0.3), sec('drop', 16, 0.93, { second: true, amt: 0.9 })]]; let j = r.int(3);
+    while (have() < N - 22 && F.length < 40) F.push(...rounds[j++ % 3]()); return [...F, ...end];
+  },
   strobe(B, N, g, r) {                             // loud and empty cut against each other, in waves, each wave cut finer than the last
     const F = [sec('intro', B / 2, 0.42), sec('groove', B, 0.62)], waves = N > B * 13 ? 3 : N > B * 7 ? 2 : 1;
     for (let w = 0; w < waves; w++) { const cuts = 2 + w; for (let j = 0; j < cuts; j++) F.push(sec('drop', Math.max(4, B * r.pick([1, 1, 1.5]) / (w + 1)), clamp(0.76 + 0.08 * w + 0.03 * j, 0, 0.96), { second: j % 2 === 1, amt: 0.8 }), j === cuts - 1 ? sec('break', B, 0.18) : sec('void', Math.max(2, B / 4 / (w + 1)), 0.24)); }
     F.push(sec('build', B >= 16 ? 8 : 4, 0.9, { amt: 1 }), sec('drop', B, 0.97, { amt: 1 }), sec('drop', B, 1, { second: true, amt: 1 }), sec('outro', B / 4, 0.4)); return F;
   },
 };
-const FORM_NAMES = { club: 'Builds and drops', hyp: 'Hypnotic', swell: 'Swells', song: 'Song', thru: 'Always new', asc: 'One long climb', strobe: 'Cut-up' };
+const FORM_NAMES = { club: 'Builds and drops', hyp: 'Hypnotic', swell: 'Swells', song: 'Song', thru: 'Always new', asc: 'One long climb', strobe: 'Cut-up', go: 'Go, go, go' };
 const FLEX = { intro: [4, 32, 1], groove: [4, 64, 3], break: [4, 48, 2], build: [4, 16, 0.2], drop: [4, 48, 2], outro: [4, 24, 1], drift: [4, 40, 3], verse: [4, 32, 2], chorus: [4, 32, 2], void: [2, 16, 0.6] };
 const WORTH = { void: 0, groove: 1, verse: 1, drift: 2, break: 2, intro: 4, build: 5, outro: 6, chorus: 7, drop: 7 }, worth = s => s.second && s.k === 'drop' ? 3 : WORTH[s.k] + s.I;
 function fitForm(F, N, unit = 4) {                 // stretch or squeeze to N bars, in whole phrases
@@ -423,14 +365,14 @@ function fitForm(F, N, unit = 4) {                 // stretch or squeeze to N ba
 }
 const FIB = [1, 2, 3, 5, 8, 13, 21, 34];
 function makeForm(tr, N, c) {
-  const r = rng(tr.key('shape'), 'form'), g = tr.g, kind = tr.form, barSec = tr.n * 15 / tr.bpm; let B0 = clamp(g.blk, 6, 48); while (B0 * barSec < 13) B0 *= 2; while (kind !== 'swell' && B0 * barSec > 66 && B0 > 8) B0 /= 2;      // patience is felt in seconds, not in bars
+  const r = rng(tr.key('shape'), 'form'), g = tr.g, kind = tr.form, barSec = tr.n * 15 / tr.bpm; const party = ramp(g.joy, 0.3, 0.8); let B0 = clamp(g.blk * lerp(1, 0.6, party), 6, 48); while (B0 * barSec < 13) B0 *= 2; while (kind !== 'swell' && B0 * barSec > lerp(66, 34, party) && B0 > 8) B0 /= 2;      // patience is felt in seconds, not in bars
   const B = [8, 12, 16, 24, 32, 40].reduce((a, b) => Math.abs(b - B0) < Math.abs(a - B0) ? b : a);
   let F;
   if (tr.idea === 'halving' && N >= 44) { F = []; const rounds = Math.max(1, Math.round(N / 230)); F.push(sec('intro', 8, 0.35)); for (let q = 0; q < rounds; q++) { let b = clamp(Math.pow(2, Math.floor(Math.log2(N / rounds / 2.6))), 8, 64), j = 0; while (b >= 1) { F.push(sec(j % 2 ? 'drop' : 'groove', b, clamp(0.5 + 0.08 * j, 0, 0.95), { amt: 0.8, cutup: b <= 4 })); b = b / 2; j++; } F.push(sec('drop', 16, q === rounds - 1 ? 1 : 0.9, { second: true, amt: 1 })); } F.push(sec('outro', 8, 0.35)); const d = N - sum(F.map(s => s.bars)); if (d >= 4) { const e = Math.round(d / 4) * 4; F.splice(1, 0, sec('groove', Math.min(e, 64), 0.45)); } return F; }
   const lift = beaten(g) && rng(tr.key('shape'), 'lift').chance(clamp(c.drama * (0.3 + 0.7 * tr.e) * (0.6 + 0.8 * g.drp), 0, 0.95));
   F = FORMS[kind](B, N, g, r, lift);
   if (tr.idea === 'mirror') { const half = fitForm(F.slice(0, Math.ceil(F.length / 2)).filter(s => s.k !== 'outro'), Math.max(8, N / 2 - 2)), back = half.slice().reverse().map(s => ({ ...s, back: true, k: s.k === 'intro' ? 'outro' : s.k === 'build' ? 'verse' : s.k })); return [...half, sec('void', 4, 0.12, { glass: true }), ...back]; }
-  fitForm(F, N);
+  fitForm(F, N); if (g.joy > 0.5 && kind !== 'swell') { const top = F.filter(s => s.k === 'drop' || s.k === 'chorus').pop(), z = rng(tr.key('shape'), 'gear'); if (top && F.length > 6 && z.chance(0.5 * g.joy)) { let on = false; for (const s of F) { if (s === top) on = true; if (on && s.k !== 'outro') s.lift = 2; } if (z.chance(0.5)) for (const s of F) if (s.lift) s.lift = 1; F[F.length - 1].lift = top.lift; } }      // the oldest trick there is: the last chorus a step higher
   if (tr.idea === 'fib') for (const s of F) s.bars = FIB.reduce((a, b) => Math.abs(b - s.bars) < Math.abs(a - s.bars) ? b : a, 3);
   return F;
 }
@@ -463,7 +405,7 @@ function walk(c, st) {                             // where on the map the story
   return at;
 }
 // how much of a head start each style needs to be chosen about as often as the others (measured over a few thousand albums)
-const HEAD = { drone: -0.2, ambient: -0.7, darkamb: -0.4, nocturne: 1.5, shoegaze: -1.3, berlin: -0.6, downtempo: -2.5, triphop: -1.2, lofi: -0.7, vapor: 0, witch: 1.8, dub: -0.9, dubtechno: -1.4, microhouse: -2.3, minimal: -2.1, deephouse: -0.9, jackin: -0.9, french: -0.4, italo: -0.6, synthwave: 0.3, prog: -0.1, melodic: -0.9, trance: 0.4, goa: 0.3, psy: 0.4, eurodance: 0.8, acidhouse: 0, bleep: -1.9, detroit: -1.2, electro: -2.3, newbeat: -2, ebm: -0.3, hypnotic: -1.2, tribal: -1, peak: -1.2, acidtechno: -0.1, hardacid: 1.6, schranz: 1.1, industrial: 1.2, powernoise: 4, hardstyle: 2.8, happyhc: 4, gabber: 3.3, speedcore: 4, singeli: 4, motorik: -0.9, bigbeat: 1.8, rave: 0.9, garage: -1.6, amapiano: -2, gqom: 0.4, dembow: -1, dubstep: 0.3, grime: -0.5, trap: -1.5, liquid: 0.4, jungle: 3.3, neuro: 0.5, breakcore: 4, footwork: 2.3, idm: -0.9, glitch: 0.7, chip: 0.1, hyperpop: 3.7, halftime: 0.6 };
+const HEAD = { drone: -0.2, ambient: -0.7, darkamb: -0.4, nocturne: 1.5, shoegaze: -1.3, berlin: -0.6, downtempo: -2.5, triphop: -1.2, lofi: -0.7, vapor: 0, witch: 1.8, dub: -0.9, dubtechno: -1.4, microhouse: -2.3, minimal: -2.1, deephouse: -0.9, jackin: -0.9, french: -0.4, italo: -0.6, synthwave: 0.3, prog: -0.1, melodic: -0.9, trance: 0.4, goa: 0.3, psy: 0.4, eurodance: 0.8, acidhouse: 0.6, bleep: -1.9, detroit: -1.2, electro: -2.3, newbeat: -2, ebm: -0.3, hypnotic: -1.2, tribal: -1, peak: -1.2, acidtechno: -0.1, hardacid: 1.6, schranz: 1.1, industrial: 1.2, powernoise: 4, hardstyle: 2.8, happyhc: 4, gabber: 3.3, speedcore: 4, singeli: 4, motorik: -0.9, bigbeat: 1.8, rave: 0.9, garage: -1.6, amapiano: -2, gqom: 0.4, dembow: -1, dubstep: 0.3, grime: -0.5, trap: -1.5, liquid: 0.4, jungle: 3.3, neuro: 0.5, breakcore: 4, footwork: 2.3, idm: -0.9, glitch: 0.7, chip: 0.1, hyperpop: 3.7, halftime: 0.6, disco: -0.5, pianohouse: -0.7, electrohouse: 0, handsup: 0.2, latin: -1.5, hinrg: 0.1, afro: -1.7 };
 function chooseStyles(c, st) {
   const ok = STYLE_IDS.filter(k => !c.ban.has(k)), aim = walk(c, st), far = reachOf(c), hub = nearestTo(c.hx, c.hy, ok); let pair = null;
   if (c.route === 'two') {                         // two styles with home between them, one on the calm side and one on the wild side
@@ -473,7 +415,7 @@ function chooseStyles(c, st) {
   }
   // for every track, the few dozen ways of being near its place
   const lists = st.map((s, i) => {
-    const r = rng(c.s.route, 'track', i), [X, Y] = aim[i], like = {}; for (const k of STYLE_IDS) like[k] = r.R(0, 1.3) - (HEAD[k] || 0);
+    const r = rng(c.s.route, 'track', i), [X, Y] = aim[i], like = {}; for (const k of FIRST) like[k] = r.R(0, 1.3) - (HEAD[k] || 0); for (const k of LATER) like[k] = rng(c.s.route, 'track', i, k).R(0, 1.3) - (HEAD[k] || 0);
     // how far from a towards b: usually in between, sometimes past one of them. And how far it drifts along that line while it plays
     let t = r.R(0.1, 0.55) * c.blend * 1.1; const wild = r.chance(c.beyond * 0.62), past = r.chance(0.6) ? 1 + c.beyond * r.R(0.12, 0.55) : -c.beyond * r.R(0.12, 0.45), m = c.morph * r.R(0.35, 1) * (wild ? 0.35 : 0.6); if (wild) t = past;
     if (pair) { const A = STYLES[pair.a], B = STYLES[pair.b], dx = B.x - A.x, dy = (B.y - A.y) * 0.7, over = c.beyond * 0.25, x = clamp(((X - A.x) * dx + (Y - A.y) * 0.7 * dy) / (dx * dx + dy * dy || 1), -over, 1 + over); return [1, -1].map(z => ({ ...pair, t0: x - z * m / 2, t1: x + z * m / 2, v: 0 })); }
@@ -529,18 +471,43 @@ const WORDS = [
   { n: 'letter index footnote ledger map stamp margin envelope catalogue postcard', m: 'ink paper vellum carbon', a: 'unsent handwritten folded misfiled annotated blank' },
   { n: 'wing feather swarm nest heron moth cicada starling beetle hive', m: 'honey down silk wax', a: 'migrating nocturnal iridescent folded flightless restless' },
   { n: 'pulse rib eyelid spine lung palm shoulder heartbeat fingerprint', m: 'breath blood skin sleep', a: 'sleepless tender left-handed weightless held warm' },
+  { n: 'teapot spoon colander pantry saucepan recipe sieve biscuit ladle toaster', m: 'sugar marmalade steam cinnamon flour', a: 'lukewarm simmering unsalted overripe chipped second-best' },
+  { n: 'comma semicolon ellipsis vowel alphabet glossary chapter pronoun asterisk preface', m: 'punctuation grammar silence', a: 'italic unabridged conditional silent well-read parenthetical' },
+  { n: 'theorem remainder polygon fraction asymptote integer axis tangent lemma', m: 'geometry arithmetic probability zero', a: 'irrational prime oblique imaginary approximate congruent' },
+  { n: 'suitcase timetable compass passport carriage turnstile junction signal ticket', m: 'luggage distance steam', a: 'delayed eastbound overnight missed connecting one-way' },
+  { n: 'clerk receipt permit counter queue signature department cabinet paperclip', m: 'paperwork carbon small-print', a: 'provisional certified overdue temporary unofficial countersigned' },
+  { n: 'understudy projector balcony usher trapdoor intermission matinee spotlight wig', m: 'applause limelight velvet sawdust', a: 'rehearsed unscripted dubbed sold-out off-stage slow-motion' },
+  { n: 'octopus jellyfish barnacle whale anemone seahorse limpet squid lobster', m: 'plankton coral ink phosphorescence', a: 'bioluminescent spineless amphibious deep-sea buoyant' },
+  { n: 'hedgehog owl badger magpie snail fox hare mole wren', m: 'straw birdsong mud', a: 'shy feral hibernating tame half-asleep' },
+  { n: 'pendulum sundial hourglass calendar metronome minute anniversary stopwatch', m: 'sand brass time', a: 'punctual belated hourly backward unhurried' },
+  { n: 'button pocket thimble sleeve scarf needle zip hem umbrella', m: 'wool linen thread corduroy', a: 'unbuttoned threadbare reversible pleated hand-me-down' },
+  { n: 'atlas meridian border peninsula equator contour island legend', m: 'latitude altitude driftwood', a: 'unmapped disputed uninhabited offshore north-facing' },
+  { n: 'lobby minibar souvenir elevator doorbell parasol poolside chandelier', m: 'chlorine sunscreen gin', a: 'out-of-season complimentary vacant air-conditioned' },
+  { n: 'cursor password checksum gradient parameter spreadsheet robot token footnote', m: 'latency entropy attention memory', a: 'recursive idle deprecated well-meaning overfitted helpful' },
+  { n: 'beaker catalyst isotope crystal pipette flame magnet', m: 'neon iodine ether sulphur argon', a: 'volatile inert noble unstable soluble' },
+  { n: 'archway scaffold cathedral chimney cellar bridge gargoyle cloister', m: 'plaster marble mortar ivy', a: 'load-bearing unfinished vaulted abandoned lopsided' },
+  { n: 'kite marble trampoline seesaw treehouse yo-yo balloon carousel', m: 'chalk glue glitter confetti', a: 'make-believe inflatable barefoot home-made' },
+  { n: 'mango papaya lime olive pomegranate chestnut walnut quince', m: 'nectar saffron vinegar pepper', a: 'unripe sun-dried candied bittersweet pickled' },
 ].map(f => ({ n: f.n.split(' '), m: f.m.split(' '), a: f.a.split(' ') }));
-const IRREG = { gull: 'gulls', heartbeat: 'heartbeats', reindeer: 'reindeer', cloud: 'clouds', switch: 'switches', branch: 'branches', kiosk: 'kiosks', index: 'indices', fuse: 'fuses', lens: 'lenses', torch: 'torches', platform: 'platforms', isobar: 'isobars', eclipse: 'eclipses', estuary: 'estuaries', ferry: 'ferries', quarry: 'quarries', pulley: 'pulleys', valve: 'valves', aperture: 'apertures', bench: 'benches' };
+const IRREG = { jellyfish: 'jellyfish', squid: 'squid', ellipsis: 'ellipses', axis: 'axes', poolside: 'poolsides', mango: 'mangoes', 'yo-yo': 'yo-yos', gull: 'gulls', heartbeat: 'heartbeats', reindeer: 'reindeer', cloud: 'clouds', switch: 'switches', branch: 'branches', kiosk: 'kiosks', index: 'indices', fuse: 'fuses', lens: 'lenses', torch: 'torches', platform: 'platforms', isobar: 'isobars', eclipse: 'eclipses', estuary: 'estuaries', ferry: 'ferries', quarry: 'quarries', pulley: 'pulleys', valve: 'valves', aperture: 'apertures', bench: 'benches' };
 const plural = w => IRREG[w] || (/(s|sh|ch|x)$/.test(w) ? w + 'es' : /[^aeiou]y$/.test(w) ? w.slice(0, -1) + 'ies' : w + 's');
-const Cap = s => s.charAt(0).toUpperCase() + s.slice(1), an = w => (/^[aeiou]/.test(w) && !/^(uni|eu|one)/.test(w) ? 'an ' : 'a ') + w;
-const NUM = ['two', 'three', 'four', 'five', 'six', 'seven', 'nine', 'eleven', 'twelve', 'forty', 'a hundred'], TIMES = ['noon', 'four', 'dawn', 'low tide', 'closing time', 'half speed', 'midnight', 'rest', 'full stretch'];
+const Cap = s => s.charAt(0).toUpperCase() + s.slice(1), an = w => (/^([aeiou]|hour)/.test(w) && !/^(uni|eu|one)/.test(w) ? 'an ' : 'a ') + w;
+const NUM = ['two', 'three', 'four', 'five', 'six', 'seven', 'nine', 'eleven', 'twelve', 'forty', 'a hundred'], TIMES = ['noon', 'four', 'dawn', 'low tide', 'closing time', 'half speed', 'midnight', 'rest', 'full stretch', 'sea level', 'arm’s length', 'second glance', 'room temperature', 'walking pace', 'twenty paces', 'first light', 'the last minute', 'the wrong address', 'thirty thousand feet', 'the far end', 'a quarter to'];
+const WHOM = ['nobody', 'the way down', 'later', 'the others', 'Sunday', 'two', 'absent friends', 'the night shift', 'beginners', 'emergencies', 'whoever is awake', 'the left hand', 'the journey back', 'a rainy day', 'no particular reason', 'the birds', 'next time', 'sleepwalkers', 'the neighbours'];
 function invent(r) { const c1 = ['v', 'k', 'th', 'l', 'm', 'r', 's', 'z', 'br', 'kr', 'n', 'gl', 'h', 't', 'f'], v = ['a', 'e', 'i', 'o', 'u', 'ae', 'y', 'ei', 'ou'], c2 = ['l', 'r', 'n', 'x', 'sk', 'st', 'm', 'th', 'rn', 'ld', 'k', 'v']; let s = r.pick(c1) + r.pick(v) + r.pick(c2) + r.pick(v) + (r.chance(0.5) ? r.pick(c2) : ''); return Cap(s) + (r.chance(0.25) ? ' ' + (2 + r.int(8)) : ''); }
 function makeWords(c, trs) {
   // the album and every track draw from a stream of their own, so that changing one track, or the length, does not rename the others
   let r = rng(c.s.words, 'words'); const fs = r.shuffle(WORDS).slice(0, 3), used = new Set(), take = k => { for (let q = 0; q < 40; q++) { const w = r.pick(r.pick(fs)[k]); if (!used.has(w)) { used.add(w); return w; } } return r.pick(fs[0][k]); };
   const T = [() => Cap(take('a')) + ' ' + take('n'), () => Cap(take('a')) + ' ' + take('m'), () => 'The ' + take('n') + ' and the ' + take('n'), () => Cap(take('m')) + ' at ' + r.pick(TIMES), () => Cap(take('n')) + ' without ' + (r.chance(0.5) ? take('m') : plural(take('n'))), () => Cap(r.pick(NUM)) + ' ' + plural(take('n')),
-    () => Cap(an(take('n'))) + ' for ' + r.pick(['nobody', 'the way down', 'later', 'the others', 'Sunday', 'two']), () => Cap(plural(take('n'))) + ' in ' + take('m'), () => Cap(take('m')) + ' ' + take('n'), () => 'Last ' + take('n'), () => Cap(take('n')) + ' theory', () => 'What the ' + take('n') + ' kept', () => Cap(take('n')), () => Cap(take('m')), () => 'Under the ' + take('n'), () => Cap(take('n')) + ', slowly', () => 'No ' + take('n'), () => Cap(plural(take('n')))];
-  const A = [() => Cap(take('a')) + ' ' + plural(take('n')), () => 'The ' + take('n') + ' ' + r.pick(['returns', 'answers', 'turns over', 'remembers', 'opens']), () => Cap(take('m')) + ' music', () => 'Everything the ' + take('n') + ' knew', () => 'A short history of ' + take('m'), () => Cap(take('n')) + ' weather', () => Cap(plural(take('n'))) + ' for ' + plural(take('n')), () => Cap(take('a')) + ' ' + take('m'), () => 'Slow ' + take('n'), () => Cap(take('m')) + ' and ' + take('m'), () => 'How to fold ' + an(take('n')), () => 'The inside of ' + an(take('n'))];
+    () => Cap(an(take('n'))) + ' for ' + r.pick(WHOM), () => Cap(plural(take('n'))) + ' in ' + take('m'), () => Cap(take('m')) + ' ' + take('n'), () => 'Last ' + take('n'), () => Cap(take('n')) + ' theory', () => 'What the ' + take('n') + ' kept', () => Cap(take('n')), () => Cap(take('m')), () => 'Under the ' + take('n'), () => Cap(take('n')) + ', slowly', () => 'No ' + take('n'), () => Cap(plural(take('n'))),
+    () => Cap(an(take('n'))) + ' is not ' + an(take('n')), () => 'Notes towards ' + an(take('n')), () => 'Please mind the ' + take('n'), () => 'In praise of ' + (r.chance(0.5) ? take('m') : plural(take('n'))), () => 'The ' + take('n') + '’s day off', () => 'Some ' + take('m') + ', no ' + take('n'), () => 'How the ' + take('n') + ' got its ' + take('m'),
+    () => 'All the ' + plural(take('n')) + ' at once', () => Cap(take('m')) + ', mostly', () => 'The other ' + take('n'), () => 'Half ' + an(take('n')), () => 'Ask the ' + take('n'), () => 'Letter to ' + an(take('n')), () => 'An apology to the ' + take('n'), () => Cap(an(take('n'))) + ' and its consequences', () => Cap(take('n')) + ', seen from above', () => 'The last ' + take('n') + ' but one',
+    () => 'Not quite ' + take('m'), () => 'Between ' + take('n') + ' and ' + take('n'), () => Cap(take('n')) + r.pick([', interrupted', ', continued', ', but kindly', ', eventually', ', left running', ', upside down']), () => 'The weight of ' + take('m'), () => 'Everything but the ' + take('n'), () => 'The ' + take('n') + ' was here first', () => 'Somewhere ' + an(take('n')), () => 'If ' + plural(take('n')) + ' could',
+    () => 'Good evening, ' + take('n'), () => Cap(an(take('a')) + ' sort of ' + take('n')), () => 'Never lend ' + an(take('n')), () => 'My ' + take('n') + ' and I', () => Cap(take('n')) + ' to ' + take('n'), () => 'The ' + take('n') + ' hums along', () => 'Mostly ' + plural(take('n')), () => 'One ' + take('n') + ' later', () => 'Nobody told the ' + take('n')];
+  const A = [() => Cap(take('a')) + ' ' + plural(take('n')), () => 'The ' + take('n') + ' ' + r.pick(['returns', 'answers', 'turns over', 'remembers', 'opens']), () => Cap(take('m')) + ' music', () => 'Everything the ' + take('n') + ' knew', () => 'A short history of ' + take('m'), () => Cap(take('n')) + ' weather', () => Cap(plural(take('n'))) + ' for ' + plural(take('n')), () => Cap(take('a')) + ' ' + take('m'), () => 'Slow ' + take('n'), () => Cap(take('m')) + ' and ' + take('m'), () => 'How to fold ' + an(take('n')), () => 'The inside of ' + an(take('n')),
+    () => 'A field guide to ' + plural(take('n')), () => 'The secret life of ' + plural(take('n')), () => 'Letters from the ' + take('n'), () => 'The museum of ' + take('m'), () => 'The ' + take('n') + ' and other stories', () => 'An atlas of ' + take('m'), () => Cap(take('m')) + ' for beginners', () => 'What ' + plural(take('n')) + ' dream of', () => 'Songs the ' + take('n') + ' forgot', () => 'The long way round the ' + take('n'),
+    () => Cap(r.pick(NUM)) + ' ways to leave ' + an(take('n')), () => 'The opposite of ' + take('m'), () => 'Directions to the ' + take('n'), () => 'The ' + take('n') + ' will see you now', () => 'Thank you for the ' + take('m'), () => 'Further adventures of ' + an(take('n')), () => 'An introduction to ' + (r.chance(0.5) ? take('m') : plural(take('n'))), () => 'Nobody’s ' + take('n'), () => 'Lessons in ' + take('m'), () => Cap(an(take('n'))) + ' of one’s own',
+    () => 'The year of the ' + take('n'), () => 'Small ' + plural(take('n')) + ', large ' + plural(take('n')), () => 'In case of ' + take('m'), () => 'The ' + take('n') + ' orchestra', () => 'Conversations with ' + an(take('n')), () => 'A brief stay in ' + take('m')];
   const order = r.shuffle(T); r = rng(c.s.words, 'album'); const title = r.pick(A)();
   for (const t of trs) { r = rng(c.s.words, 'title', t.i); const odd = r.chance(0.45), own = order[t.i % order.length](); t.title = c.t(t.i, 'title') || (odd && (t.g.stu > 0.6 || t.g.hrd > 0.85) ? invent(r) : own); }
   return c.pins.title || title;
@@ -549,10 +516,10 @@ function makeWords(c, trs) {
 // ---------- putting the plan together
 const near = [[1, 1], [2, 1], [1, 2], [3, 2], [2, 3], [4, 3], [3, 4], [5, 4], [4, 5]];
 function plan(rec) {
-  const c = resolve(rec), st = dealArc(c), theme = makeTheme(c), sty = chooseStyles(c, st), N = st.length, peakAt = st.findIndex(s => s.peak);
+  const c = resolve(rec), st = dealArc(c), theme = ALBUM.makeTheme(c), sty = chooseStyles(c, st), N = st.length, peakAt = st.findIndex(s => s.peak);
   const notes = theme.line.ev.filter((e, i, a) => !i || a[i - 1].idx !== e.idx), alienName = rng(c.s.harmony, 'alien').pick(Object.keys(ALIEN)), trs = [];
   for (let i = 0; i < N; i++) {
-    const s = { ...st[i] }, pe = parseFloat(c.t(i, 'e')); if (isFinite(pe)) s.e = clamp(pe, 0, 1);
+    const s = { ...st[i] }, pe = parseFloat(c.t(i, 'e')); const joy = clamp(lerp(STYLES[sty[i].a].g.joy, STYLES[sty[i].b].g.joy, clamp((sty[i].t0 + sty[i].t1) / 2, 0, 1)), 0, 1); s.e = lerp(s.e, 0.45 + 0.55 * s.e, 0.85 * joy); s.h *= 1 - 0.55 * joy; s.l = lerp(s.l, Math.max(s.l, 0.1), 0.7 * joy); if (isFinite(pe)) s.e = clamp(pe, 0, 1);      // a story told at a party: even its quiet chapters dance
     if (isFinite(pe)) sty[i].free = 1; const roll = c.t(i, 'seed') || '', tr = { i, st: s, e: s.e, h: s.h, l: s.l, d: s.d, chapter: s.name, sty: sty[i], peak: s.peak, pos: i === 0 ? 0 : s.peak ? 2 : i === N - 1 ? 4 : i < peakAt ? 1 : 3 };
     tr.key = k => c.s[k] + '/' + k + '/t' + i + '/' + roll;
     const cache = {}; tr.at = p => { const q = Math.round(clamp(p, 0, 1) * 24); if (cache[q]) return cache[q]; const x = lerp(tr.sty.t0, tr.sty.t1, q / 24); return cache[q] = lean2(blend([[tr.sty.a, 1 - x], [tr.sty.b, x]], c.exag), c, s, (s.e - ramp(spot(tr.sty, x)[0], 4, 92)) * tr.sty.free); };
@@ -571,12 +538,12 @@ function plan(rec) {
   // meter, tuning, the unusual idea, how the theme appears
   const usedIdea = {}, usedTreat = {};
   for (const t of trs) {
-    const r = rng(t.key('shape'), 'traits'), q = rng(t.key('harmony'), 'mode');
-    const pm = parseInt(c.t(t.i, 'n'), 10); t.n = [16, 12, 14, 20, 10, 18, 22].includes(pm) ? pm : r.chance(c.meter * 0.75 * (t.g.drp > 0.95 ? 0.5 : 1)) ? r.pick([14, 14, 14, 12, 12, 20, 20, 10, 18, 22]) : 16;
-    const pi = c.t(t.i, 'idea'); t.idea = pi !== undefined ? (IDEAS[pi] ? pi : '') : r.chance(0.12 + 0.88 * c.odd) && c.odd > 0 ? r.best(Object.keys(IDEAS), k => IDEAS[k].fit(t) + r.R(0, 1.7) - (usedIdea[k] || 0) * 1.6) : ''; if (t.idea) usedIdea[t.idea] = (usedIdea[t.idea] || 0) + 1;
-    const alien = t.idea === 'overtones' || q.chance(c.tuning * 0.85 * (t.peak && c.tuning < 0.9 ? 0.4 : 1)); t.mode = modeFor(c, t.i, t.g.md, q, alien, t.idea === 'overtones' ? 'overtones 8 to 14' : alienName);
+    const r = rng(t.key('shape'), 'traits'), q = rng(t.key('harmony'), 'mode'), joy = ramp(t.g.joy, 0.15, 0.75);
+    const pm = parseInt(c.t(t.i, 'n'), 10); t.n = [16, 12, 14, 20, 10, 18, 22].includes(pm) ? pm : r.chance(c.meter * 0.75 * (t.g.drp > 0.95 ? 0.5 : 1) * (1 - joy)) ? r.pick([14, 14, 14, 12, 12, 20, 20, 10, 18, 22]) : 16;
+    const pi = c.t(t.i, 'idea'); t.idea = pi !== undefined ? (IDEAS[pi] ? pi : '') : r.chance((0.05 + 0.85 * c.odd) * (1 - 0.65 * joy)) && c.odd > 0 ? r.best(Object.keys(IDEAS), k => IDEAS[k].fit(t) + (PARTY[k] ?? -3) * joy + r.R(0, 1.7) - (usedIdea[k] || 0) * 1.6) : ''; if (t.idea) usedIdea[t.idea] = (usedIdea[t.idea] || 0) + 1;
+    const alien = t.idea === 'overtones' || q.chance(c.tuning * 0.85 * (t.peak && c.tuning < 0.9 ? 0.4 : 1) * (1 - joy)); t.mode = modeFor(c, t.i, t.g.md, q, alien, t.idea === 'overtones' ? 'overtones 8 to 14' : alienName, joy);
     t.pure = !t.mode.alien && c.tuning > 0.12 && t.e < 0.4; if (t.pure) t.mode = { ...t.mode, sc: t.mode.sc.map(x => PURE[Math.round(x)]) };
-    const pt = c.t(t.i, 'treat'), w = k => { const T = TREATS[k]; if (T.need && t.g[T.need[0]] < T.need[1]) return -9; return -Math.abs(T.e - t.e) * 2.6 - Math.abs(T.h - t.h) * 1.5 + (T.pos.includes(t.pos) ? 0.9 : 0) - (usedTreat[k] || 0) * 1.3 + (T.open - 0.7) * (c.presence - 0.5) * 2 + (k === 'shadow' || k === 'duel' ? (c.shadow - 0.55) * 2.2 : 0) + (['inverted', 'retro', 'shards', 'ghost'].includes(k) ? (c.mutate - 0.6) * 2 : 0) + r.R(0, 0.8); };
+    const pt = c.t(t.i, 'treat'), w = k => { const T = TREATS[k]; if (T.need && t.g[T.need[0]] < T.need[1]) return -9; return -Math.abs(T.e - t.e) * 2.6 - Math.abs(T.h - t.h) * 1.5 + (T.pos.includes(t.pos) ? 0.9 : 0) - (usedTreat[k] || 0) * 1.3 + (T.open - 0.7) * (c.presence - 0.5) * 2 + (k === 'shadow' || k === 'duel' ? (c.shadow - 0.55) * 2.2 - 2.4 * ramp(0.55 - t.g.hrd, 0, 0.4) : 0) + joy * (['full', 'anthem', 'trade', 'hum'].includes(k) ? 0.9 : k === 'bones' || k === 'bass' ? 0 : -0.9) + (['inverted', 'retro', 'shards', 'ghost'].includes(k) ? (c.mutate - 0.6) * 2 : 0) + r.R(0, 0.8); };
     t.treat = pt && TREATS[pt] ? pt : r.best(Object.keys(TREATS), w); usedTreat[t.treat] = (usedTreat[t.treat] || 0) + 1;
     t.form = formKind(c, t, rng(t.key('shape'), 'kind'));
   }
@@ -641,5 +608,5 @@ const edges = (al, t) => {
   return { inn: a && a.k === 'fade' ? a.fade * 0.75 : a && a.k === 'mix' ? bars(0, a.over) * 0.35 : t.i === 0 && t.e < 0.4 ? 3 : 0, out: z.k === 'fade' ? z.fade : z.k === 'mix' ? bars(t.bars - z.over + swapAt(z.over), t.bars) : z.k === 'end' ? Math.min(12, t.len * 0.1) : 0 };
 };
 const faded = x => x < 0.5 ? x * 1.44 : 0.72 + (x - 0.5) * 0.56;                 // two tracks half way through a fade are both at 0.72, so that together they are as loud as one
-Object.assign(ALBUM, { edges, swapAt, faded, Rng, rng, hash, code, clamp, lerp, ramp, mod, sum, PARAMS, SEEDS, ARCS, MODES, ALIEN, NOTE, TREATS, IDEAS, FORMS, FORM_NAMES, resolve, plan, route: c => chooseStyles(c, dealArc(c)), apart, walk, onMap, spot, nearestTo, semi, snap, fold, inChord, progressions, eight, tension, sayStyle, keyName, meterName, optionsOf, paramById: byId, CELLS, lean });
+Object.assign(ALBUM, { edges, swapAt, faded, Rng, rng, hash, code, clamp, lerp, ramp, mod, sum, PARAMS, SEEDS, ARCS, MODES, ALIEN, NOTE, TREATS, IDEAS, FORMS, FORM_NAMES, resolve, plan, route: c => chooseStyles(c, dealArc(c)), apart, walk, onMap, spot, nearestTo, semi, snap, fold, inChord, progressions, eight, tension, sayStyle, keyName, meterName, optionsOf, paramById: byId });
 })(typeof window === 'undefined' ? globalThis : window);

@@ -7,21 +7,22 @@
 //   Engine    plays any stretch of an album into any audio context: the speakers, a loudness meter or a file
 // ======================================================================================
 (root => {
-const ALBUM = root.ALBUM, { clamp, lerp, ramp, mod, hash, rng, Rng, fold } = ALBUM;
+const ALBUM = root.ALBUM, { clamp, lerp, ramp, mod, hash, rng, Rng, fold, MADE } = ALBUM;
 const TAU = Math.PI * 2, SR = 44100, mtof = m => 440 * Math.pow(2, (m - 69) / 12);
 
 // ---------- the workshop's threads. If the browser refuses to start them, the same code runs here, a piece at a time
+const shops = () => [root.MODELS, root.WEATHER].filter(Boolean);
 const Pool = {
   queue: [], idle: [], busy: 0, n: 0,
   start() {
-    if (this.on) return; this.on = true; const src = '(' + (() => { let run; onmessage = e => { const { id, fn, seed, args } = e.data, out = run(fn, seed, args); postMessage({ id, out }, out.map(x => x.buffer)); }; }).toString().replace('let run;', 'const run = (' + root.DSP.toString() + ')();') + ')()';
+    if (this.on) return; this.on = true; const src = '(' + (() => { let run; onmessage = e => { const { id, fn, seed, args } = e.data, out = run(fn, seed, args); postMessage({ id, out }, out.map(x => x.buffer)); }; }).toString().replace('let run;', 'const run = (' + root.DSP.toString() + ')(' + shops().map(f => f.toString()).join(',') + ');') + ')()';
     try { const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' })); for (let i = 0; i < Math.min(3, Math.max(1, (navigator.hardwareConcurrency || 4) - 2)); i++) { const w = new Worker(url); w.onmessage = e => { const j = w.job; w.job = null; this.idle.push(w); if (j) j.ok(e.data.out); this.next(); }; w.onerror = e => { e.preventDefault(); this.fail(w); }; this.idle.push(w); this.n++; } } catch (e) { this.n = 0; }
   },
   fail(w) { this.n--; const j = w.job; w.job = null; this.idle = this.idle.filter(x => x !== w); if (j) this.queue.unshift(j); this.next(); },
   run(fn, seed, args, rush) { this.start(); return new Promise(ok => { const j = { id: 0, fn, seed, args, ok }; if (rush) this.queue.unshift(j); else this.queue.push(j); this.next(); }); },
   next() {
     if (this.n > 0) { while (this.idle.length && this.queue.length) { const w = this.idle.pop(), j = this.queue.shift(); w.job = j; w.postMessage({ id: 0, fn: j.fn, seed: j.seed, args: j.args }); } return; }
-    if (this.slow || !this.queue.length) return; this.slow = true; this.local = this.local || root.DSP(); setTimeout(() => { this.slow = false; const j = this.queue.shift(); if (j) j.ok(this.local(j.fn, j.seed, j.args)); this.next(); }, 0);
+    if (this.slow || !this.queue.length) return; this.slow = true; this.local = this.local || root.DSP(...shops()); setTimeout(() => { this.slow = false; const j = this.queue.shift(); if (j) j.ok(this.local(j.fn, j.seed, j.args)); this.next(); }, 0);
   },
 };
 const Bank = {
@@ -30,9 +31,9 @@ const Bank = {
   get(fn, seed, args) { return this.got.get(this.key(fn, seed, args)); },
   need(fn, seed, args, rush) {
     const k = this.key(fn, seed, args); if (this.got.has(k)) return null; if (this.wait.has(k)) return this.wait.get(k);
-    const p = Pool.run(fn, seed, args, rush).then(ch => { const b = new AudioBuffer({ length: ch[0].length, numberOfChannels: ch.length, sampleRate: fn === 'room' ? args[4] : SR }); ch.forEach((d, i) => b.copyToChannel(d, i)); this.got.set(k, b); this.wait.delete(k); return b; }); this.wait.set(k, p); return p;
+    const p = Pool.run(fn, seed, args, rush).then(ch => { const tie = ch[ch.length - 1].length === 2 ? ch.pop() : null, b = new AudioBuffer({ length: ch[0].length, numberOfChannels: ch.length, sampleRate: fn === 'room' ? args[4] : SR }); ch.forEach((d, i) => b.copyToChannel(d, i)); if (tie) b.tie = [tie[0] / SR, tie[1] / SR]; this.got.set(k, b); this.wait.delete(k); return b; }); this.wait.set(k, p); return p;
   },
-  drop(keep) { for (const k of this.got.keys()) if (/^(drum|bred)/.test(k) && !keep.has(k)) this.got.delete(k); },
+  drop(keep) { for (const k of this.got.keys()) if (/^(drum|bred|inst|word|sky)/.test(k) && !keep.has(k)) this.got.delete(k); },
 };
 const BASES = [33, 45, 57, 69, 81, 93], near = m => BASES[clamp(Math.round((m - 33) / 12), 0, 5)];      // one table per octave, played at most half an octave from home
 
@@ -87,6 +88,9 @@ const PATCH = {
   // odds and ends
   morse: q => ({ L: [['sine', 1], ['triangle', 0.15]], a: 0.003, s: 1, r: 0.006 }), wall: q => ({ L: [['pulse', 0.8], ['strings', 0.7]], f: 420, a: 0.01, s: 0.8, d: 0.3, r: 0.12 }), hand: q => ({ L: [['glass', 1], ['strings', 0.35]], a: 1.8, s: 1, r: 2.2 }), high: q => ({ L: [[q.pick(['strings', 'choir', 'reed']), 1]], f: 5200, a: 0.12, s: 1, r: 0.3, vib: 8, vr: 5 }),
 };
+// the modelled instruments are played from recordings of single notes: one every four semitones, and three strengths, of which a track uses two
+for (const [k, m] of Object.entries(MADE)) PATCH[k] = q => ({ L: [['m:' + k, 1], ...(m.with || [])], a: m.a, d: m.d || 0.25, s: m.s || 1, r: m.r });
+const STEP = 4, zone = (m, k) => { const o = MADE[k] || { lo: 40, hi: 84 }; return clamp(Math.round(m / STEP) * STEP, o.lo, o.hi); };
 // measured: what each instrument needs to be as loud as the others of its kind
 const LEVEL = { sub: 0.88, moog: 1.03, saw: 1, square8: 1.2, eight: 0.81, log: 1.08, fmbass: 1.41, donk: 1.52, reese: 0.71, grind: 0.93, crush: 0.99, rumble: 1.09, neuro: 1.25, wob: 0.81, pianochd: 0.95, harpch: 1.45, sawstab: 1.22, wide: 0.94, dubstab: 3.28, ravestab: 1.11, stringstab: 1.02, brassstab: 1.29, chipstab: 2, pluckch: 1.18, clank: 1.07, padS: 1, padC: 0.93, padG: 0.98, padW: 1.12, padD: 1.02, padO: 1.02, padN: 0.84, padX: 0.96, hand: 1.01, supersaw: 1, pluck: 1.25, hoover: 1, square: 1.05, talk: 1.59, metal: 1.09, scream: 0.74, screech: 3.02, drill: 0.66, siren: 0.82, reesel: 1.01, brass: 1.1, chip: 1.25, blip: 2.2, theremin: 0.93, flute: 0.85, whistle: 0.84, ep: 1.18, piano: 1.07, bell: 0.95, kalimba: 0.79, marimba: 0.85, musicbox: 0.64, churchbell: 0.71, harp: 0.93, skin: 0.81, glassharp: 0.89, strings: 0.93, voices: 1.05, organ: 1.02, morse: 0.98, wall: 1.19, high: 0.96 };
 const dflt = { f: 15000, env: 0, fa: 0.002, fd: 0.15, q: 0, kt: 0, a: 0.003, d: 0.25, s: 1, r: 0.05, vib: 0, vr: 5.4, glide: 0, wob: 0 }, LOGS = new Set(['f', 'fa', 'fd', 'a', 'd', 'r', 'vr']);
@@ -103,11 +107,11 @@ const PARTS = {                                    // level, low cut, echo send,
 };
 const PUMPED = { bass: 1, chord: 1, pad: 1, tex: 0.5 }, HARD = { bass: g => g.bdr, lead: g => ramp(g.hrd, 0.3, 1.1), lead2: g => ramp(g.hrd, 0.4, 1.2) * 0.7, chord: g => ramp(g.hrd, 0.45, 1.1) * 0.7, arp: g => ramp(g.hrd, 0.6, 1.2) * 0.5, vox: g => ramp(g.hrd, 0.5, 1.2) * 0.5 };
 function voiceOf(t) {
-  if (t.snd) return t.snd; const { C, g } = t, S = t.snd = { P: {}, sd: hash(t.key('sound')) }, q = rng(t.key('sound'), 'patch'), bright = Math.pow(2, (g.brt - 0.5) * 1.5);
+  if (t.snd) return t.snd; const { C, g } = t, S = t.snd = { P: {}, sd: hash(t.key('sound')), make: hash(C.al.c.s.sound + '/make') % 100000, split: {}, force: t.e < 0.42 ? [0, 0.5] : [0.5, 1] }, q = rng(t.key('sound'), 'patch'), bright = Math.pow(2, (g.brt - 0.5) * 1.5);
   const born = (c, key) => { const z = rng(t.key('sound'), 'born', key), A = PATCH[c.a](z), B = c.b === c.a ? A : PATCH[c.b](z); A.lvl = (A.lvl ?? 1) * (LEVEL[c.a] ?? 1); if (B !== A) B.lvl = (B.lvl ?? 1) * (LEVEL[c.b] ?? 1); return cross(A, B, c.x); }, K = C.cast, one = n => ({ a: n, b: n, x: 0 });
-  const bells = g.hrd > 0.6 ? ['blip', 'glassharp', 'musicbox'] : ['bell', 'musicbox', 'kalimba', 'glassharp', 'marimba', 'churchbell', 'harp'];
+  const bells = g.hrd > 0.6 ? ['blip', 'glassharp', 'musicbox'] : ['bell', 'musicbox', 'kalimba', 'glassharp', 'marimba', 'churchbell', 'harp2', 'celesta', 'glock', 'vibes', 'tubular', 'handpan', 'bowl', 'santur'];
   const cast = { ...K, bell: one(t.treat === 'bells' || t.idea === 'ringing' ? q.pick(['churchbell', 'musicbox', 'bell', 'churchbell']) : q.pick(bells)), high: one('high'), tuned: one(g.prk < 0.34 ? 'skin' : g.prk < 0.62 ? 'marimba' : 'blip'), morse: one('morse'), wall: one('wall'), hand: one('hand') };
-  for (const k in PARTS) if (cast[k] && k !== 'tex') { const p = { ...born(cast[k], k) }; if (k !== 'bass' && p.f && p.f < 14000) p.f *= bright; if (k === 'pad') { p.f = (p.f || 6000) * Math.pow(2, (g.padb - 0.45) * 2.2); p.a *= 0.6 + g.siz; } if (k === 'bass' && p.f) p.f *= Math.pow(2, (g.bto - 0.4) * 1.4); if (g.bwb > 0.3 && k === 'bass' && !p.wob) p.wob = 0; S.P[k] = p; }
+  for (const k in PARTS) if (cast[k] && k !== 'tex') { const p = { ...born(cast[k], k) }; if (k !== 'bass' && p.f && p.f < 14000) p.f *= bright; if (k !== 'bass' && k !== 'pad' && !p.f && g.brt < 0.42 && p.L[0][0].startsWith('m:')) p.f = 15000 * Math.pow(2, (g.brt - 0.5) * 3); if (k === 'pad') { p.f = (p.f || 6000) * Math.pow(2, (g.padb - 0.45) * 2.2); p.a *= 0.6 + g.siz; } if (k === 'bass' && p.f) p.f *= Math.pow(2, (g.bto - 0.4) * 1.4); if (g.bwb > 0.3 && k === 'bass' && !p.wob) p.wob = 0; S.P[k] = p; }
   const z = rng(t.key('sound'), 'bred'), SP = ['strings', 'choir', 'ooh', 'glass', 'drone', 'breath', 'reed', 'organ', 'hollow', 'comb']; S.bred = { a: z.pick(SP), b: z.pick(SP), x: +z.R(0.25, 0.75).toFixed(2), wide: +z.R(0.6, 2.4).toFixed(2), bump: Math.round(z.R(400, 2600)), stretch: z.chance(0.4) ? +(z.R(0.00005, 0.0009)).toFixed(6) : 0 };
   const lo = fold(t.root, 28), f0 = mtof(lo > 35 ? lo - 5 : lo), r3 = x => Math.round(x * 1000) / 1000, ring = [[t.sty.a, 1 - (t.sty.t0 + t.sty.t1) / 2], [t.sty.b, (t.sty.t0 + t.sty.t1) / 2]].reduce((s, [k, w]) => s + (k === 'industrial' ? w : 0), 0);
   S.kit = { f0: r3(f0), ring: r3(clamp(ring, 0, 1)) }; for (const k of ['kdec', 'kdrv', 'kpt', 'snt', 'crs', 'tap', 'crm', 'met', 'brt', 'hdec', 'prk']) S.kit[k] = r3(g[k]);
@@ -115,21 +119,24 @@ function voiceOf(t) {
   S.tex = [K.tex, K.tex2].map(c => c.x < 0.5 ? c.a : c.b);
   return S;
 }
-const DRUMS = ['kick', 'snare', 'clap', 'hat', 'hat2', 'open', 'ride', 'shaker', 'tom', 'rim', 'zap'];
+const DRUMS = ['kick', 'snare', 'clap', 'hat', 'hat2', 'open', 'ride', 'shaker', 'tom', 'rim', 'zap'], YELLS = 2;
 const drumArgs = (S, name, i) => i === undefined ? [name, S.kit] : [name, S.kit, i];
 function shopping(t, rate) {                       // everything the workshop must have ready before this track can play
-  if (t.shop && t.shop.rate === rate) return t.shop; const S = voiceOf(t), list = [], seen = new Set(), add = (fn, seed, args, now) => { const k = Bank.key(fn, seed, args); if (!seen.has(k)) { seen.add(k); list.push([fn, seed, args, now]); } }, lohi = {}, used = new Set();
-  for (const e of t.ev) { used.add(e.p); if (e.p === 'hat' && e.k) used.add('hat2'); if (e.n === null || e.n === undefined) { if (e.p === 'perc' || e.p === 'dirt' || e.p === 'brk') used.add(e.p + e.k); continue; } const a = lohi[e.p] || (lohi[e.p] = [200, 0]); for (const n of Array.isArray(e.n) ? e.n : [e.n]) { if (n < a[0]) a[0] = n; if (n > a[1]) a[1] = n; } }
-  used.add('kick'); for (const d of DRUMS) if (used.has(d)) add('drum', S.sd + DRUMS.indexOf(d), drumArgs(S, d), true); for (const [d, n] of [['perc', 4], ['dirt', 3], ['brk', 5]]) for (let i = 0; i < n; i++) if (used.has(d + i)) add('drum', S.sd + 50 + i, drumArgs(S, d, i), true);
+  if (t.shop && t.shop.rate === rate) return t.shop; const S = voiceOf(t), list = [], seen = new Set(), add = (fn, seed, args, now) => { const k = Bank.key(fn, seed, args); if (!seen.has(k)) { seen.add(k); list.push([fn, seed, args, now]); } }, lohi = {}, used = new Set(), notes = {};
+  for (const e of t.ev) { used.add(e.p); if (e.p === 'hat' && e.k) used.add('hat2'); if (e.n === null || e.n === undefined) { if (e.p === 'perc' || e.p === 'dirt' || e.p === 'brk' || e.p === 'shout') used.add(e.p + e.k); continue; } (notes[e.p] || (notes[e.p] = [])).push(e); const a = lohi[e.p] || (lohi[e.p] = [200, 0]); for (const n of Array.isArray(e.n) ? e.n : [e.n]) { if (n < a[0]) a[0] = n; if (n > a[1]) a[1] = n; } }
+  used.add('kick'); for (const d of DRUMS) if (used.has(d)) add('drum', S.sd + DRUMS.indexOf(d), drumArgs(S, d), true); for (const [d, n] of [['perc', 4], ['dirt', 3], ['brk', 5], ['shout', YELLS]]) for (let i = 0; i < n; i++) if (used.has(d + i)) add('drum', S.sd + 50 + i, drumArgs(S, d, i), true);
   add('drum', 7, ['crash'], true); add('drum', 7, ['boom'], true); add('noise', 5, [3], true); add('room', 11, [...S.room, rate], true); add('room', 12, [0.9, 0.16, 2.5, 0.006, rate], true);
-  for (const p in S.P) if (used.has(p) && lohi[p]) for (const l of S.P[p].L) if (BUFS.has(l[0]) || l[0].startsWith('smp:') || l[0] === 'bred') for (const b of BASES) if (b >= near(lohi[p][0] + (l[2] || 0)) && b <= near(lohi[p][1] + (l[2] || 0))) add(...source(S, l[0], b));
-  if (used.has('fx')) for (const b of [45, 57, 69]) add('wave', 0, ['supersaw', b]); if (used.has('vox')) for (let y = 0; y < 5; y++) for (const b of BASES) if (b >= near(lohi.vox[0]) && b <= near(lohi.vox[1])) add('vox', 30 + y, [y, b]);
+  for (const p in notes) { const v = notes[p].map(e => e.v).sort((x, y) => x - y); S.split[p] = v[v.length >> 1] - 1e-6; }
+  for (const p in S.P) if (used.has(p) && lohi[p]) for (const l of S.P[p].L) if (l[0].startsWith('m:')) for (const e of notes[p]) for (const n of Array.isArray(e.n) ? e.n : [e.n]) add(...made(S, l[0].slice(2), n + (l[2] || 0), e.v >= S.split[p])); else if (BUFS.has(l[0]) || l[0].startsWith('smp:') || l[0] === 'bred') for (const b of BASES) if (b >= near(lohi[p][0] + (l[2] || 0)) && b <= near(lohi[p][1] + (l[2] || 0))) add(...source(S, l[0], b));
+  if (used.has('fx')) for (const b of [45, 57, 69]) add('wave', 0, ['supersaw', b]); if (used.has('vox')) for (const e of notes.vox) add('word', S.make, [e.y, zone(e.n), S.make]);
   if (used.has('tex')) for (const x of S.tex) add('tex', 3, [x]); list.rate = rate; return t.shop = list;
 }
+const made = (S, k, n, strong) => { const f = S.force[strong ? 1 : 0]; return ['inst', S.make + Math.round(f * 2), [k, zone(n, k), f, S.make]]; };
 const source = (S, w, base) => w === 'bred' ? ['bred', 2, [S.bred, base]] : w.startsWith('smp:') ? ['smp', 1, [w.slice(4), base]] : ['wave', 0, [w, base]];
 const stock = (t, rate, rush) => Promise.all(shopping(t, rate).map(([fn, s, a]) => Bank.need(fn, s, a, rush)).filter(Boolean)), stocked = (t, rate) => shopping(t, rate).every(([fn, s, a]) => Bank.got.has(Bank.key(fn, s, a)));
 
 // ---------- building blocks
+const inside = (b, p) => { if (p <= 0) return 0; const [x, y] = b.tie || [0, 0]; return y && p > x ? x + (p - x) % (y - x) : Math.min(p, b.duration); };      // where in a recording a note is, that began p seconds ago
 const curve = fn => { const n = 2049, c = new Float32Array(n); for (let i = 0; i < n; i++) c[i] = fn(i / (n - 1) * 2 - 1); return c; };
 const CURVES = { hard: curve(x => { const y = clamp(5 * x + 0.12, -1, 1); return 0.75 * y + 0.25 * Math.sin(4.2 * y); }), tanh: curve(x => Math.tanh(4 * x)), fold: curve(x => Math.sin(5 * x) * 0.9), clip: curve(x => clamp(3.2 * x, -0.8, 0.8) + 0.1 * Math.tanh(9 * x)), master: curve(x => { const a = Math.abs(x) * 1.4; return Math.sign(x) * (a < 0.7 ? a : 0.7 + 0.28 * Math.tanh((a - 0.7) / 0.28)); }), warm: curve(x => Math.tanh(1.6 * x) / 1.15) };
 const VOWELS = [[730, 1090, 2440], [530, 1840, 2480], [300, 2290, 3010], [570, 840, 2410], [330, 870, 2240]];
@@ -156,8 +163,8 @@ class Rig {
     this.eng = eng; this.t = t; this.S = voiceOf(t); const ctx = this.ctx = eng.ctx, N = this.N = nodes(ctx), { g, bq, pan, shape, comp } = N, G = t.g, fad = eng.faders; this.live = new Set(); this.user = {}; for (const f of FADERS) (this.user[f] = []); this.st = {}; this.i = 0; this.li = {}; this.duckAt = -1; this.last = {};
     const used = new Set(t.ev.map(e => e.p)), u = (name, v = 1) => { const n = g(v * (fad[name] ?? 1)); this.user[name].push([n, v]); return n; };
     // dry sound goes through dryG (which the drop's silence closes), echoes do not; both go through the build's high-pass, the width and the tape
-    this.out = g(0); this.trim = g(t.trim || 1); this.fx = u('effects'); this.mix = g(1); this.hp = bq('highpass', 20, 0); this.lp = bq('lowpass', 20000, 0); this.dryG = g(1); this.music = g(1); const air = bq('highshelf', 2600); air.gain.value = 3 + 2.5 * (G.brt - 0.5); this.music.connect(air).connect(this.dryG); this.dryG.connect(this.mix);
-    const sp = ctx.createChannelSplitter(2), mg = ctx.createChannelMerger(2), W = this.W = [[0, 0], [1, 1], [0, 1], [1, 0]].map(([a, b]) => { const x = g(a === b ? 1 : 0); sp.connect(x, a); x.connect(mg, 0, b); return x; }), wi = g(1); wi.channelCount = 2; wi.channelCountMode = 'explicit'; this.mix.connect(this.hp).connect(this.lp).connect(wi).connect(sp); let end = mg; this.wide = clamp(G.wid * 1.3, 0, 1.45);
+    this.out = g(0); this.trim = g(t.trim || 1); this.fx = u('effects'); this.mix = g(1); this.hp = bq('highpass', 20, 0); this.lp = bq('lowpass', 20000, 0); this.low = bq('lowshelf', 105); this.top = bq('highshelf', 5200); this.dryG = g(1); this.music = g(1); const air = bq('highshelf', 2600); air.gain.value = 3 + 2.5 * (G.brt - 0.5); this.music.connect(air).connect(this.dryG); this.dryG.connect(this.mix);
+    const sp = ctx.createChannelSplitter(2), mg = ctx.createChannelMerger(2), W = this.W = [[0, 0], [1, 1], [0, 1], [1, 0]].map(([a, b]) => { const x = g(a === b ? 1 : 0); sp.connect(x, a); x.connect(mg, 0, b); return x; }), wi = g(1); wi.channelCount = 2; wi.channelCountMode = 'explicit'; this.mix.connect(this.hp).connect(this.lp).connect(this.low).connect(this.top).connect(wi).connect(sp); let end = mg; this.wide = clamp(G.wid * 1.3, 0, 1.45);
     if (G.crm > 0.12) { const wet = g(clamp(G.crm * 0.75, 0, 0.9)), dry = g(1 - clamp(G.crm * 0.6, 0, 0.75)), sum = g(1), q = Math.pow(2, lerp(6.5, 2.6, clamp(G.crm, 0, 1.2) / 1.2)); end.connect(dry).connect(sum); end.connect(shape(curve(x => Math.round(x * q) / q))).connect(bq('lowpass', lerp(12000, 5200, clamp(G.crm, 0, 1)), 0)).connect(wet).connect(sum); end = sum; }
     if (G.tap > 0.12) { const d = ctx.createDelay(0.1), k = clamp(G.tap, 0, 1.4); d.delayTime.value = 0.02; for (const [f, a] of [[0.47, 0.0021], [0.83, 0.0009], [6.1, 0.00011]]) { const l = N.lfo(f, ctx.currentTime - eng.t0), x = g(a * k); l.connect(x).connect(d.delayTime); l.start(); this.live.add(l); } end.connect(d).connect(shape(CURVES.warm)).connect(bq('lowpass', lerp(16000, 4600, clamp(k, 0, 1)), 0)).connect(sum1(this)); end = this.sum1; }
     end.connect(this.trim); this.fx.connect(this.trim); this.trim.connect(this.out).connect(eng.dest);
@@ -168,7 +175,7 @@ class Rig {
     this.fbs = [-1, 1].map(side => { const sum = g(1), fb = g(this.dfb0), first = send.connect(wait(side < 0 ? this.dt : 2 * this.dt)); (side < 0 ? first : first.connect(bq('lowpass', dk, 0))).connect(sum); sum.connect(wait(2 * this.dt)).connect(bq('lowpass', dk, 0)).connect(bq('lowpass', dk, 0)).connect(fb).connect(sum); sum.connect(pan(0.8 * side * Math.min(1, G.wid + 0.2))).connect(dout); return fb; });
     this.hall = g(1); const hc = ctx.createConvolver(); hc.buffer = Bank.get('room', 11, [...this.S.room, ctx.sampleRate]); this.hr0 = 0.2 + 0.5 * clamp(G.vrb, 0, 1.3); this.hallRet = g(this.hr0); this.hall.connect(bq('highpass', 220, 0)).connect(hc).connect(this.hallRet).connect(this.wet); dout.connect(g(0.25)).connect(this.hall);
     this.room = g(1); const rc = ctx.createConvolver(); rc.buffer = Bank.get('room', 12, [0.9, 0.16, 2.5, 0.006, ctx.sampleRate]); this.room.connect(bq('highpass', 320, 0)).connect(rc).connect(g(0.4 + 0.8 * G.drm)).connect(this.dryG);
-    this.kickBus = u('kick', 0.62 * (1 - 0.24 * ramp(G.kdrv, 0.5, 0.85))); this.kickBus.connect(this.dryG); this.drums = u('drums', 0.9); this.drums.connect(comp(-14, 3, 0.008, 0.1)).connect(g(0.8)).connect(this.dryG);
+    this.kickBus = u('kick', 0.62 * (1 - 0.24 * ramp(G.kdrv, 0.5, 0.85)) * (1 + 0.14 * ramp(G.joy, 0.3, 0.9))); this.kickBus.connect(this.dryG); this.drums = u('drums', 0.9); this.drums.connect(comp(-14, 3, 0.008, 0.1)).connect(g(0.8)).connect(this.dryG);
     if (used.has('brk')) { this.brk = u('drums', 0.72); const d = g(1 + 1.6 * G.crs); this.brk.connect(bq('highpass', 55, 0)).connect(d).connect(comp(-20, 5, 0.004, 0.09, 8)).connect(shape(CURVES.warm)).connect(g(0.85)).connect(this.dryG); }
     if (G.crs > 0.3) { const c = g(2.2); this.drums.connect(c); this.kickBus.connect(g(0.5)).connect(c); c.connect(shape(CURVES.hard)).connect(bq('highpass', 160, 0)).connect(bq('lowpass', 9000, 0)).connect(g(0.15 * ramp(G.crs, 0.3, 1.1))).connect(this.dryG); }
     for (const p of used) if (PARTS[p]) this.strip(p, u);
@@ -202,6 +209,7 @@ class Rig {
     const ctx = this.ctx, { g, bq, pan, osc } = this.N, S = this.S, many = ns.length, slow = f => o.late ? this.N.lfo(f, o.late) : osc('sine', f), amp = g(0), a = Math.min(p.a || 0.003, dur * 0.7), rel = p.r || 0.05, at = Math.round((o.at || 0) * 1000) / 1000, late = o.late || 0, end = t + dur, off = end + rel * 6, lvl = vel * (p.lvl || 1) / Math.pow(many, 0.62), src = [], bends = [], ends = [amp], midi = ns[0];
     amp.gain.setValueAtTime(0, t); amp.gain.linearRampToValueAtTime(lvl, t + a); if (p.s < 1) amp.gain.setTargetAtTime(lvl * p.s, t + a, p.d || 0.2); amp.gain.setTargetAtTime(0, end, rel); let head = amp;
     if (p.vow) { const z = hash(this.t.i + '/' + Math.round(at * 1000)), w0 = VOWELS[p.vow[z % p.vow.length]], w1 = VOWELS[p.vow[(z >>> 5) % p.vow.length]], body = g(0.2), into = g(1); into.connect(body).connect(amp); [1.5, 1.1, 0.6].forEach((lv, i) => { const b = bq('bandpass', w0[i], 7); b.frequency.setValueAtTime(w0[i], t); b.frequency.exponentialRampToValueAtTime(w1[i], t + Math.min(0.22, dur)); into.connect(b).connect(g(lv)).connect(amp); }); head = into; }
+    if (!p.f && (o.o || 1) < 0.72) { const n = bq('lowpass', clamp(9000 * Math.pow(o.o, 1.7), 200, 9000), 0.6); n.connect(head); head = n; }
     if (p.f) {
       const base = clamp(p.f * (o.o || 1) * Math.pow(2, (midi - 60) / 12 * (p.kt || 0)), 60, 16000), peak = Math.min(17000, base * (1 + (p.env || 0) * (0.5 + 0.5 * Math.min(1, vel)))), n = bq(p.ft || 'lowpass', base, p.q || 0);
       if (p.env) { if (p.fa > 0.004) { n.frequency.setValueAtTime(base, t); n.frequency.exponentialRampToValueAtTime(peak, t + Math.min(p.fa, dur)); } else n.frequency.setValueAtTime(peak, t); n.frequency.setTargetAtTime(base, t + Math.min(p.fa || 0, dur), p.fd || 0.1); }
@@ -215,6 +223,7 @@ class Rig {
         const f = mtof(note + sm); let n, k = lv;
         if (w === 'fm') { n = osc('sine', f); const m = osc('sine', f * x.r), mg = g(0), dev = f * x.r * x.i; mg.gain.setValueAtTime(dev * (0.6 + 0.4 * Math.min(1, vel)), t); mg.gain.setTargetAtTime(dev * (x.s || 0), t, x.d); m.connect(mg).connect(n.frequency); src.push(m); m.quiet = 1; bends.push(m.detune, n.detune); k *= 0.29; }
         else if (OSC[w] || w.startsWith('pw:')) { n = osc(w, f); n.detune.value = x; k *= OSC[w] || PW[w]; bends.push(n.detune); }
+        else if (w.startsWith('m:')) { const m = made(S, w.slice(2), note + sm, vel >= (o.split ?? 0)); n = ctx.createBufferSource(); n.buffer = Bank.get(...m); if (!n.buffer) continue; n.playbackRate.value = f / mtof(m[2][1]); n.detune.value = x + 5 * Math.sin(at * 91.7 + note); const tie = n.buffer.tie; if (tie) { n.loop = true; [n.loopStart, n.loopEnd] = tie; } n.from = inside(n.buffer, late * n.playbackRate.value); bends.push(n.detune); }
         else { const b = near(note + sm); n = ctx.createBufferSource(); n.buffer = Bank.get(...source(S, w, b)); if (!n.buffer) continue; n.playbackRate.value = f / mtof(b); n.loop = !w.startsWith('smp:'); bends.push(n.detune); }
         n.connect(g(k)).connect(into || (raw ? amp : head)); src.push(n);
       }
@@ -223,7 +232,7 @@ class Rig {
     if (b0) for (const b of bends) { const base = b.value; b.setValueAtTime(base + b0, t); b.setTargetAtTime(base, t, p.bend ? p.bend[1] : p.glide); }
     if (p.vib && dur > 0.2) { const l = slow(p.vr || 5.4), lg = g(0); l.sway = 1; lg.gain.setValueAtTime(0, t + 0.1); lg.gain.linearRampToValueAtTime(p.vib * 0.85, t + 0.4); l.connect(lg); bends.forEach(b => lg.connect(b)); src.push(l); l.quiet = 1; }
     let out = amp; if (o.pan) out = out.connect(pan(o.pan)); if (out !== amp) ends.push(out); out.connect(o.fx ? this.fx : st.in); if (o.hall > 0.02) { const e = g(o.hall); out.connect(e).connect(this.hall); ends.push(e); } if (o.dly > 0.02) { const e = g(o.dly); out.connect(e).connect(this.delay); ends.push(e); }
-    const main = src.find(n => !n.quiet) || src[0]; this.keep(main, ends); for (const n of src) { if (n !== main) this.live.add(n), n.onended = () => this.live.delete(n); if (n.buffer && n.loop) n.start(t, (Math.abs(Math.sin(at * 12.9898 + (n.playbackRate.value * 78.233))) * 43.7 + late * n.playbackRate.value) % n.buffer.duration); else n.start(late ? t + phase(n, late) : t); n.stop(off); }
+    const main = src.find(n => !n.quiet) || src[0]; this.keep(main, ends); for (const n of src) { if (n !== main) this.live.add(n), n.onended = () => this.live.delete(n); if (n.from !== undefined) n.start(t, n.from); else if (n.buffer && n.loop) n.start(t, (Math.abs(Math.sin(at * 12.9898 + (n.playbackRate.value * 78.233))) * 43.7 + late * n.playbackRate.value) % n.buffer.duration); else n.start(late ? t + phase(n, late) : t); n.stop(off); }
   }
   // ---------- risers and falls
   sweep(t, len, o) {
@@ -247,15 +256,16 @@ class Rig {
       case 'hat': this.shot(this.drum(e.k ? 'hat2' : 'hat'), t, e.v * 1.25, o); return; case 'open': this.shot(this.drum('open'), t, e.v * 0.95, o); return; case 'ride': this.shot(this.drum('ride'), t, e.v, o); return; case 'shaker': this.shot(this.drum('shaker'), t, e.v * 0.8, o); return;
       case 'tom': this.shot(this.drum('tom'), t, e.v, { ...o, room: 0.4, bus: e.fx && this.fx }); return; case 'rim': this.shot(this.drum('rim'), t, e.v * 0.8, { ...o, room: 0.4 }); return; case 'zap': this.shot(this.drum('zap'), t, e.v, o); return;
       case 'perc': this.shot(this.drum('perc', e.k), t, e.v, { ...o, room: 0.25 }); return; case 'dirt': this.shot(this.drum('dirt', e.k), t, e.v * (e.k === 2 ? 0.8 : 1), { ...o, room: 0.35 }); return; case 'brk': this.shot(this.drum('brk', e.k), t, e.v, { ...o, bus: this.brk, room: 0.2 * G.drm }); return;
+      case 'shout': this.shot(this.drum('shout', e.k), t, e.v, { ...o, room: 0.3, bus: e.fx ? this.fx : this.st.vox ? this.st.vox.in : this.drums }); return;
       case 'acid': this.acid(this.v1, t, e); return; case 'acid2': this.acid(this.v2, t, e); return; case 'wallkick': this.shot(this.drum('kick'), t, e.v * 0.5, { bus: this.st.wall ? this.st.wall.in : this.drums, r: 0.9 }); return;
-      case 'vox': { const b = near(e.n), s = Bank.get('vox', 30 + e.y, [e.y, b]); if (!s) return; const { g, pan } = this.N, n = this.ctx.createBufferSource(), a = g(0), end = t + Math.min(d, 0.9); n.buffer = s; n.playbackRate.value = mtof(e.n) / mtof(b); a.gain.setValueAtTime(e.v, t); a.gain.setTargetAtTime(0, end, 0.02); let q = n.connect(a); if (o.pan) q = q.connect(pan(o.pan)); q.connect(e.fx ? this.fx : this.st.vox.in); const ends = [q]; if (e.hall) { const h = g(e.hall); q.connect(h).connect(this.hall); ends.push(h); } this.keep(n, ends); n.start(t); n.stop(end + 0.2); return; }
+      case 'vox': { const b = zone(e.n), s = Bank.get('word', S.make, [e.y, b, S.make]); if (!s) return; const { g, pan } = this.N, n = this.ctx.createBufferSource(), a = g(0), end = t + Math.min(d, 0.9); n.buffer = s; n.playbackRate.value = mtof(e.n) / mtof(b); a.gain.setValueAtTime(e.v, t); a.gain.setTargetAtTime(0, end, 0.02); let q = n.connect(a); if (o.pan) q = q.connect(pan(o.pan)); q.connect(e.fx ? this.fx : this.st.vox.in); const ends = [q]; if (e.hall) { const h = g(e.hall); q.connect(h).connect(this.hall); ends.push(h); } this.keep(n, ends); n.start(t); n.stop(end + 0.2); return; }
       case 'tex': { const s = Bank.get('tex', 3, [S.tex[e.k]]); if (!s) return; const n = this.ctx.createBufferSource(), a = this.N.g(0), x = Math.min(3, d * 0.3); n.buffer = s; n.loop = true; a.gain.setValueAtTime(0, t); a.gain.linearRampToValueAtTime(e.v, t + (late ? 0.3 : x)); a.gain.setValueAtTime(e.v, t + Math.max(x, d - 0.5)); a.gain.linearRampToValueAtTime(0, t + d + 2.5); n.connect(a).connect(this.st.tex.in); this.keep(n, [a]); n.start(t, (e.b * 1.37 + late) % s.duration); n.stop(t + d + 2.6); return; }
       case 'fx': switch (e.k) {
         case 'crash': this.shot(Bank.get('drum', 7, ['crash']), t, e.v, { bus: this.fx, hall: 0.25, r: 0.92 + 0.18 * ((e.b * 0.37) % 1) }); return; case 'boom': this.shot(Bank.get('drum', 7, ['boom']), t, e.v, { bus: this.fx }); return; case 'fall': this.sweep(t + 0.01, Math.max(1.2, d), { type: 'lowpass', f0: 9000, f1: 180, v0: e.v, v1: 0.002, cut: 0.1, hall: 0.5 }); return;
         case 'rev': this.sweep(t, d - 0.01, { type: 'highpass', f0: 5200, f1: 1800, v1: e.v, q: 0, hall: 0.5 }); return; case 'rise': this.sweep(t, d, { f0: 350, f1: 9500, v0: 0.004, v1: e.v, q: 0.9, chop: e.chop }); return; case 'tone': this.riser(t, d, e.r, e.n, e.v); return; } return;
     }
     const p = S.P[e.p], st = this.st[e.p]; if (!p || !st) return; const ns = Array.isArray(e.n) ? e.n : [e.n], from = e.sl || p.glide && !Array.isArray(e.n) ? this.last[e.p] : undefined; if (!Array.isArray(e.n)) this.last[e.p] = e.n;
-    this.play(st, late > 0.05 && p.a > 0.3 ? { ...p, a: 0.12 } : p, t, ns, d, e.v, { ...o, late, at: this.t.start + e.t, o: e.o, from: e.sl ? from ?? undefined : p.glide && from !== undefined && Math.abs(from - e.n) < 13 ? from : undefined, w: e.w, fx: e.fx });
+    this.play(st, late > 0.05 && p.a > 0.3 ? { ...p, a: 0.12 } : p, t, ns, d, e.v, { ...o, late, at: this.t.start + e.t, o: e.o, split: S.split[e.p], from: e.sl ? from ?? undefined : p.glide && from !== undefined && Math.abs(from - e.n) < 13 ? from : undefined, w: e.w, fx: e.fx });
   }
   // ---------- time. p: seconds from the start of the track
   at(p) { return this.eng.t0 + this.t.start + p; }
@@ -292,7 +302,7 @@ const phase = (n, late) => { if (n.sway || !n.frequency) return 0; const f = n.f
 const sum1 = r => r.sum1 = r.N.g(1);
 const LANE = {                                      // the automation lanes of a score, and the knobs they turn
   hp: { v: 20, to: r => [[r.hp.frequency, v => v]] }, lp: { v: 20000, to: r => [[r.lp.frequency, v => v]] }, gain: { v: 1, to: r => [[r.dryG.gain, v => v]] }, hall: { v: 1, to: r => [[r.hallRet.gain, v => v * r.hr0]] }, dfb: { v: 1, to: r => r.fbs.map(n => [n.gain, v => Math.min(0.84, v * r.dfb0)]) },
-  width: { v: 1, to: r => { const w = r.wide; return r.W.map((x, i) => [x.gain, i < 2 ? v => (1 + v * w) / 2 : v => (1 - v * w) / 2]); } },
+  lift: { v: 0, to: r => [[r.low.gain, v => 3.2 * v], [r.top.gain, v => 2.4 * v]] }, width: { v: 1, to: r => { const w = r.wide; return r.W.map((x, i) => [x.gain, i < 2 ? v => (1 + v * w) / 2 : v => (1 - v * w) / 2]); } },
 };
 
 // ---------- the engine
@@ -327,7 +337,7 @@ function loudness(buf, skip = 0) {                 // K-weighted, gated: ITU-R B
   const k = block / hop, L = []; for (let i = Math.ceil(skip / hop); i + k <= n / hop; i++) { let s = 0; for (let j = 0; j < k; j++) s += sums[i + j]; L.push(s / block); } const db = x => -0.691 + 10 * Math.log10(x + 1e-12), a = L.filter(x => db(x) > -70); if (!a.length) return -70; const m = a.reduce((x, y) => x + y, 0) / a.length, b = a.filter(x => db(x) > db(m) - 10); return db(b.reduce((x, y) => x + y, 0) / b.length);
 }
 function biquad(kind, rate) { const f = kind === 'shelf' ? 1681.97 : 38.135, Q = kind === 'shelf' ? 0.7072 : 0.5003, K = Math.tan(Math.PI * f / rate), d = 1 + K / Q + K * K, b1 = 2 * (K * K - 1) / d, b2 = (1 - K / Q + K * K) / d; if (kind === 'high') return [1 / d, -2 / d, 1 / d, b1, b2]; const Vh = Math.pow(10, 3.99984 / 20), Vb = Math.pow(Vh, 0.499667); return [(Vh + Vb * K / Q + K * K) / d, 2 * (K * K - Vh) / d, (Vh - Vb * K / Q + K * K) / d, b1, b2]; }
-const targetOf = t => lerp(-23, -14.6, ramp(t.g.lou, 0.4, 1.05));      // before the master stage, which adds a few dB
+const targetOf = t => lerp(-23, -14.6, ramp(t.g.lou, 0.4, 1.05)) + 1.8 * ramp(t.g.joy, 0.3, 0.9);      // before the master stage, which adds a few dB
 function loudest(t) { const M = t.meas.map((m, b) => { const s = t.secs.find(s => b >= s.at && b < s.at + s.bars); return { e: s && ['build', 'void', 'break'].includes(s.k) ? m.e * 0.3 : m.e }; }), n = Math.max(1, Math.min(t.bars, Math.round(5 / (t.d[0] * t.n)))); let best = 0, bs = -1; for (let b = 0; b + n <= t.bars; b++) { let s = 0; for (let j = 0; j < n; j++) s += M[b + j].e; if (s > bs) { bs = s; best = b; } } return [t.barT[best], t.barT[Math.min(t.bars, best + n)]]; }
 // before a track is mixed, every instrument in it plays a few of its own notes to a meter, and is turned up or down to where its
 // part belongs. Without this, one screech in five would drown the band and another could not be heard
@@ -335,7 +345,7 @@ const PLACE = { bass: -14.5, chord: -15.5, pad: -13.2, arp: -12.6, lead: -15.5, 
 async function soundcheck(t) {
   const S = voiceOf(t); if (S.checked) return; S.checked = true; const list = Object.keys(S.P).filter(p => PLACE[p] && t.ev.some(e => e.p === p)), slot = 1.7, ctx = new OfflineAudioContext(2, Math.max(1, Math.ceil((list.length * slot + 0.5) * SR)), SR), N = nodes(ctx), o = N.g(1); o.connect(ctx.destination);
   const desk = { ctx, N, S, t, noise: Bank.get('noise', 5, [3]), live: new Set(), keep() {}, fx: o, hall: o, delay: o };
-  list.forEach((p, i) => { const ev = t.ev.filter(e => e.p === p), loud = ev.slice().sort((a, b) => b.v - a.v).slice(0, Math.max(3, ev.length >> 1)), pick = [0.2, 0.5, 0.8].map(x => loud[Math.floor(x * (loud.length - 1))]); let at = i * slot; for (const e of pick) { const d = Math.min(e.d, p === 'pad' || p === 'hand' ? 1.5 : 0.45), q = S.P[p]; Rig.prototype.play.call(desk, { in: o }, q.a > 0.2 ? { ...q, a: 0.05, r: 0.05 } : { ...q, r: Math.min(q.r, 0.15) }, at + 0.01, Array.isArray(e.n) ? e.n : [e.n], d, 0.8, { o: e.o, w: e.w }); if (p === 'pad' || p === 'hand') break; at += 0.5; } });
+  list.forEach((p, i) => { const ev = t.ev.filter(e => e.p === p), loud = ev.slice().sort((a, b) => b.v - a.v).slice(0, Math.max(3, ev.length >> 1)), pick = [0.2, 0.5, 0.8].map(x => loud[Math.floor(x * (loud.length - 1))]); let at = i * slot; for (const e of pick) { const d = Math.min(e.d, p === 'pad' || p === 'hand' ? 1.5 : 0.45), q = S.P[p]; Rig.prototype.play.call(desk, { in: o }, q.a > 0.2 ? { ...q, a: 0.05, r: 0.05 } : { ...q, r: Math.min(q.r, 0.15) }, at + 0.01, Array.isArray(e.n) ? e.n : [e.n], d, 0.8, { o: e.o, w: e.w, split: 0 }); if (p === 'pad' || p === 'hand') break; at += 0.5; } });
   const buf = await ctx.startRendering(); list.forEach((p, i) => { const cut = new AudioBuffer({ length: Math.round(slot * SR), numberOfChannels: 2, sampleRate: SR }); for (let c = 0; c < 2; c++) cut.copyToChannel(buf.getChannelData(c).subarray(Math.round(i * slot * SR), Math.round((i + 1) * slot * SR)), c); const l = loudness(cut); if (l > -69) S.P[p].lvl *= clamp(Math.pow(10, (PLACE[p] - l) / 20 * 0.85), 0.25, 3.5); });
 }
 async function level(al, t) {                      // the mastering: play the loudest few seconds to a meter, and trim the track to where its style and its place in the story want it

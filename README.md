@@ -1,7 +1,7 @@
 # synth
 
 - `index.html` — Acid Drift, fractal edition: a generative dance music synth whose UI is a full-screen HDR fractal (Möbius / rational / flame IFS, Kali, Julia) driven by the music. Sliders mix how much the slowly drifting synth parameters, the riff and the spectrum bend each map's shape and colour.
-- `album/` — composes a whole album from one seed: one theme, bent through every track, 65 named styles bred with each other (and pushed past themselves), and a picture of all of it to look at, jump around in and tweak.
+- `album/` — composes a whole album from one seed: one theme, bent through every track, 72 named styles bred with each other (and pushed past themselves), and a picture of all of it to look at, jump around in and tweak.
 - `synth.html` — the original Acid Drift page with the oscilloscope UI and the original audio engine.
 
 ## The music in `index.html`
@@ -24,8 +24,11 @@ To change the taste of it, edit `STYLES` (who plays what), `PATCH` (the instrume
 
 Open `album/index.html`. The seed decides everything: length, story, theme, keys, styles, sounds, titles. Whatever you change by hand is kept with the seed in the address bar, so the link is the whole album and Back undoes. Nine dice reroll one part each (the theme, the route through the styles, the drums, and so on) and leave the rest alone. The ringed dot on the map of styles is the album's home: the story moves the tracks around it in short steps, each style chosen to follow well from the one before, and what a step cannot say is said by playing the same style more quietly or with more force. Drag the dot to move the whole album, or a numbered track to move only that one. Tracks can also be changed one by one, and saved as WAV.
 
-- `styles.js`: the 65 styles as vectors, and how they blend and extrapolate
-- `plan.js`: seed to story, theme, home and route on the map of styles, keys, forms and exact lengths
-- `compose.js`: the score, worked out before anything sounds
-- `dsp.js`, `sound.js`, `player.js`: samples made in background threads, instruments that can be crossed, a mixer per track, loudness, playback, WAV
+- `styles.js`: the 72 styles as vectors, and how they blend and extrapolate
+- `plan.js`: seed to story, home and route on the map of styles, keys, forms, titles and exact lengths
+- `tune.js`: the theme. A few hundred tunes are drafted from one short figure, and the one that is easiest to sing is kept
+- `cast.js`: the orchestra. Every album hires a few players of each kind, and its tracks choose among them
+- `compose.js`: the score, worked out before anything sounds: who has the tune when, what it is made of, and when it rests
+- `dsp.js`, `models.js`: the workshop, which runs in background threads. Drums and synthesizer waves, and models of real instruments (strings, bars, reeds, bows, throats, analogue circuits), rendered note by note into samples
+- `sound.js`, `player.js`: instruments that can be crossed, a mixer per track, loudness, playback, WAV
 - `view.js`, `app.js`: the picture, drawn from the same score that is played, and the page
