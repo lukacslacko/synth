@@ -2,6 +2,7 @@
 
 - `index.html` — Acid Drift, fractal edition: a generative dance music synth whose UI is a full-screen HDR fractal (Möbius / rational / flame IFS, Kali, Julia) driven by the music. Sliders mix how much the slowly drifting synth parameters, the riff and the spectrum bend each map's shape and colour.
 - `album/` — composes a whole album from one seed: one theme, bent through every track, 72 named styles bred with each other (and pushed past themselves), and a picture of all of it to look at, jump around in and tweak.
+- `android/` — the album as an app for a phone: plays with the screen off, obeys the button on the headphones, and sleeps most of the time.
 - `synth.html` — the original Acid Drift page with the oscilloscope UI and the original audio engine.
 
 ## The music in `index.html`
@@ -32,4 +33,26 @@ Open `album/index.html`. The seed decides everything: length, story, theme, keys
 - `dsp.js`, `models.js`: the workshop, which runs in background threads. Drums and synthesizer waves, and models of real instruments (strings, bars, reeds, bows, throats, analogue circuits), rendered note by note into samples
 - `weather.js`: the climate an album is set in and the place every track visits in it: rain on a tin roof, a lighthouse in fog, frogs, short wave, and calls from far away where the music leaves room
 - `sound.js`, `player.js`: instruments that can be crossed, a mixer per track, loudness, playback, WAV
+- `phone.js`: the page's half of the Android app. In a browser it does nothing
 - `view.js`, `app.js`: the picture, drawn from the same score that is played, and the page
+
+## The app in `android/`
+
+The app is the same page, copied from `album/` whenever the app is built, with a different way of playing. In a browser the music is computed while you listen, so the processor never rests. In the app the page renders the album ahead of time, about a quarter of an hour in one go and much faster than it plays, onto a tape: a plain file of samples. The phone's own media player plays the tape, and until it runs low the page has nothing to do. On the charger it renders to the end of the album. What is on the tape is not rendered again when you jump around or come back to an album.
+
+Because the phone plays it, everything that works with other music apps works here: the button on the headphones, the controls on the lock screen and in the notification, calls and other apps that need the sound for a moment, unplugged headphones that pause. The app needs no internet and does not ask for it. Albums, tracks and pictures are saved to the Music and Pictures folders, and a link to an album can be shared to the app.
+
+To put it on a phone (Android 14 or newer) with USB debugging switched on:
+
+```
+cd android
+./gradlew installRelease
+```
+
+That needs Java 17 or newer, such as the one inside Android Studio (`export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"`), and the path of the Android SDK in `local.properties`. Opening the folder in Android Studio and pressing Run does the same.
+
+- `Tape.kt`: the file of samples, which parts of it are there, and how the player reads it, waiting where it has to
+- `Studio.kt`: what to render next and when to rest; talks to the page (the messages are listed at the top of `album/phone.js`)
+- `Page.kt`: the page, in one web view that lives as long as the app does
+- `PlaybackService.kt`: the player, the notification, the button on the headphones
+- `MainActivity.kt`: the window; `Export.kt`: files to keep

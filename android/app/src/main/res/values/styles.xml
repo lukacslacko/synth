@@ -1,0 +1,12 @@
+<resources>
+    <color name="face">#B7BBBB</color>
+    <color name="glass">#000000</color>
+    <style name="Theme.Album" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/face</item>
+        <item name="android:colorAccent">#101314</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">always</item>
+        <item name="android:windowSplashScreenBackground">@color/glass</item>
+    </style>
+</resources>

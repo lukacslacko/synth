@@ -6,7 +6,8 @@
 //
 // To the app:    hello, tape (an album and its tracks), names, cover, load (the album on show), play, pause, resume, warm (have
 //                this moment ready), failed, open/close/abort (a file to save), share, copy; and samples, as bytes
-// From the app:  state (what is really playing), make (render this window), drop (never mind), warm, wrote, link, dark (nobody is looking)
+// From the app:  state (what is really playing), make (render this window), drop (never mind), warm, wrote, link, dark (nobody is looking),
+//                which (album is on show? somebody has pressed the button on the headphones)
 // ======================================================================================
 (root => {
 const port = root.native, ALBUM = root.ALBUM; if (!port) return;
@@ -59,7 +60,7 @@ class Phone extends Player {
 
   // ---------- what the app says
   hear(m) {
-    if (m.is === 'make') this.make(m); else if (m.is === 'drop') { if (m.job === this.job) this.job = 0; } else if (m.is === 'state') this.follow(m); else if (m.is === 'warm') { const w = this.warmth; if (w && w.id === m.id) { this.warmth = null; w.ok(); } } else if (m.is === 'wrote') { const f = this.file; if (f && f.n === m.file) m.why ? f.no(new Error(m.why)) : f.ok(); } else if (this.on[m.is]) this.on[m.is](m);
+    if (m.is === 'make') this.make(m); else if (m.is === 'which') { if (this.shown) this.prepare(this.shown); } else if (m.is === 'drop') { if (m.job === this.job) this.job = 0; } else if (m.is === 'state') this.follow(m); else if (m.is === 'warm') { const w = this.warmth; if (w && w.id === m.id) { this.warmth = null; w.ok(); } } else if (m.is === 'wrote') { const f = this.file; if (f && f.n === m.file) m.why ? f.no(new Error(m.why)) : f.ok(); } else if (this.on[m.is]) this.on[m.is](m);
   }
   follow(m) {                                          // what is really going on: a button on the headphones may have been pressed, or a call come in
     const hi = this.greeting; if (m.n < this.count && !hi) return; this.greeting = false; const T = this.tapes.get(m.id); this.deck = { ...m, stamp: performance.now() };

@@ -16,7 +16,7 @@ const Pool = {
   queue: [], idle: [], busy: 0, n: 0,
   start() {
     if (this.on) return; this.on = true; const src = '(' + (() => { let run; onmessage = e => { const { id, fn, seed, args } = e.data, out = run(fn, seed, args); postMessage({ id, out }, out.map(x => x.buffer)); }; }).toString().replace('let run;', 'const run = (' + root.DSP.toString() + ')(' + shops().map(f => f.toString()).join(',') + ');') + ')()';
-    try { const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' })); for (let i = 0; i < Math.min(3, Math.max(1, (navigator.hardwareConcurrency || 4) - 2)); i++) { const w = new Worker(url); w.onmessage = e => { const j = w.job; w.job = null; this.idle.push(w); if (j) j.ok(e.data.out); this.next(); }; w.onerror = e => { e.preventDefault(); this.fail(w); }; this.idle.push(w); this.n++; } } catch (e) { this.n = 0; }
+    try { const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' })); for (let i = 0; i < Math.min(root.native ? 5 : 3, Math.max(1, (navigator.hardwareConcurrency || 4) - 2)); i++) { const w = new Worker(url); w.onmessage = e => { const j = w.job; w.job = null; this.idle.push(w); if (j) j.ok(e.data.out); this.next(); }; w.onerror = e => { e.preventDefault(); this.fail(w); }; this.idle.push(w); this.n++; } } catch (e) { this.n = 0; }
   },
   fail(w) { this.n--; const j = w.job; w.job = null; this.idle = this.idle.filter(x => x !== w); if (j) this.queue.unshift(j); this.next(); },
   run(fn, seed, args, rush, give = []) { this.start(); return new Promise(ok => { const j = { id: 0, fn, seed, args, ok, give }; if (rush) this.queue.unshift(j); else this.queue.push(j); this.next(); }); },
