@@ -1,6 +1,6 @@
 // ======================================================================================
 // The workshop: everything that is not synthesised live is rendered here from numbers, in background threads, never from recordings:
-// drum hits, wavetables, struck and plucked instruments, syllables, weather, rooms.
+// drum hits, wavetables, struck and plucked instruments, rooms.
 // DSP is one self-contained function, because its source text is what the background threads are given to run. The makers of instruments
 // (models.js) and of weather (weather.js) are two more such functions, and get their tools from this one.
 // Each call gets a seed, so the same album makes the same sounds on every machine.
@@ -56,10 +56,6 @@ function DSP(...more) {                            // more: further workshops (m
     let m = 0; for (let i = 0; i < n; i++) m = Math.max(m, Math.abs(d[i])); for (let i = 0; i < n; i++) d[i] *= 0.7 / m * Math.min(1, (n - i) / 3000); return [d];
   }
   const FORMANTS = [[730, 1090, 2440, 3400], [530, 1840, 2480, 3500], [300, 2290, 3010, 3700], [570, 840, 2410, 3300], [330, 870, 2240, 3200]];
-  function syllable(f0, y) {                        // a buzz, a throat, a mouth that moves from one vowel towards another
-    const a = FORMANTS[y], b = FORMANTS[(y + 1 + Math.floor(rnd() * 3)) % 5], sh = f0 > 200 ? 1.14 : 1, bp = a.map((f, i) => svf('bp', f * sh, 9 - i)), lv = [1, 0.62, 0.32, 0.18], cons = pick([0, 0, 1, 2]), cb = svf('bp', cons === 1 ? 3800 : 1700, 1.2), slide = R(0.12, 0.5); let ph = 0, br = svf('hp', 2500);
-    return render(0.95, (t, i) => { if (i % 64 === 0) bp.forEach((q, j) => q.set(lerp(a[j], b[j], slide * ramp(t, 0.05, 0.4)) * sh)); const f = f0 * (1 + 0.006 * sin(TAU * 5.3 * t) * ramp(t, 0.15, 0.4) - 0.05 * exp(-t / 0.03)), dt = f / SR; ph += dt; if (ph >= 1) ph -= 1; const g = saw(ph, dt) * 0.7 + nz() * 0.05; let s = 0; for (let j = 0; j < 4; j++) s += bp[j](g) * lv[j]; return (s + br(nz()) * 0.012) * Math.min(1, t / 0.018) * exp(-Math.max(0, t - 0.55) / 0.1) + (cons ? cb(nz()) * 0.5 * exp(-t / 0.012) : 0); }, 0.7);
-  }
   const SMP = {
     piano(f) { const B = 0.00032 * Math.pow(f / 110, 0.9), T = 5.2 / Math.pow(f / 65, 0.55), P = []; for (let n = 1; n < 44 && f * n < 11000; n++) { const st = n * Math.sqrt(1 + B * n * n), a = Math.abs(sin(n * Math.PI * 0.122)) * exp(-n * 0.045 * Math.pow(f / 220, 0.35)) / Math.pow(n, 0.72), d = T / (1 + 0.16 * n + 0.004 * n * n); P.push([st, a * 0.75, d * 0.32, 0.00022], [st, a * 0.42, d, -0.00025]); } return modal(f, Math.min(5, T * 1.15), P, [0.5, 0.012, 900]); },
     kalimba: f => modal(f, 1.6, [[1, 1, 0.55], [2.01, 0.12, 0.2], [5.9, 0.28, 0.05], [9.2, 0.1, 0.02]], [0.7, 0.004, 2600]), marimba: f => modal(f, 1.1, [[1, 1, 0.3], [3.93, 0.26, 0.07], [9.5, 0.1, 0.025]], [0.45, 0.006, 700]), musicbox: f => modal(f, 2.6, [[1, 1, 0.9], [2.0, 0.22, 0.55], [4.24, 0.24, 0.3], [6.8, 0.1, 0.16]], [0.3, 0.003, 5200]),
@@ -112,33 +108,14 @@ function DSP(...more) {                            // more: further workshops (m
     crash() { const side = () => { const m = metal(R(420, 460)), h = svf('hp', 3200), s = svf('bp', 6500, 0.6); return render(2.6, t => { const x = m() * 0.9 + nz() * 0.8; return (h(x) + s(x) * 0.6) * (exp(-t / 0.55) + 0.6 * exp(-t / 0.05)); }); }; return [side(), side()]; },
     boom() { let p = 0; const lp = svf('lp', 420); return mono(2.2, t => { p += (31 + 62 * exp(-t / 0.16)) / SR; return tanh(2.2 * sin(TAU * p) * exp(-t / 0.5)) + lp(nz()) * 1.2 * exp(-t / 0.12); }); },
   };
-  // ---------- weather: ten seconds that close on themselves
-  function loop(sec, make) { const n = Math.round(sec * SR), x = SR, out = [0, 1].map(c => { const f = make(c), d = new Float32Array(n + x); for (let i = 0; i < n + x; i++) d[i] = f(i / SR, i); for (let i = 0; i < x; i++) { const a = Math.sqrt(i / x), b = Math.sqrt(1 - i / x); d[i] = d[i] * a + d[n + i] * b; } return d.slice(0, n); }); let e = 0; for (const d of out) for (let i = 0; i < n; i += 5) e += d[i] * d[i]; const g = 0.09 / Math.sqrt(e / (2 * n / 5) + 1e-9); for (const d of out) for (let i = 0; i < n; i++) d[i] = clamp(d[i] * g, -1, 1); return out; }
-  const wander = (lo, hi, rate) => { let v = R(lo, hi), to = v; return () => { if (chance(rate / SR)) to = R(lo, hi); v += (to - v) * 0.00004; return v; }; };
-  const drops = (rate, make) => { const live = []; return () => { if (chance(rate / SR)) live.push(make()); let s = 0; for (let i = live.length - 1; i >= 0; i--) { const x = live[i](); if (x === null) live.splice(i, 1); else s += x; } return s; }; };
-  const ping = (f0, f1, dec, a) => { let p = 0, t = 0; return () => { t += 1 / SR; if (t > dec * 7) return null; p += (f1 + (f0 - f1) * exp(-t / (dec * 0.6))) / SR; return sin(TAU * p) * a * Math.min(1, t / 0.0008) * exp(-t / dec); }; };
-  const TEX = {
-    rain: () => { const h = svf('hp', 900), l = svf('lp', 7000), d = drops(70, () => ping(R(2500, 7000), R(1500, 3000), R(0.002, 0.009), R(0.05, 0.27) ** 2)); return () => l(h(nz())) * 0.06 + d(); },      // no single drop may stick out, or it is heard as crackle
-    wind: () => { const b = svf('bp', 400, 2.2), w = wander(180, 1000, 0.9), a = wander(0.2, 1, 0.7); return (t, i) => { const f = w(), v = a(); if (i % 64 === 0) b.set(f); return b(nz()) * v; }; },
-    sea: c => { const l = svf('lp', 600), h = svf('hp', 90); return (t, i) => { const s = Math.pow(0.5 + 0.5 * sin(TAU * (t / 5 + c * 0.06)), 2.2); if (i % 64 === 0) l.set(350 + 4200 * s); return h(l(nz())) * (0.12 + s); }; },
-    birds: () => { const d = drops(1.1, () => { const f = R(2600, 5400), n = 1 + Math.floor(R(1, 6)), g = R(0.07, 0.15), up = R(-900, 1400), a = R(0.05, 0.35) ** 1.5; let t = 0, p = 0; return () => { t += 1 / SR; if (t > n * g) return null; const x = (t % g) / g; p += (f + up * x + 300 * sin(TAU * 31 * t)) / SR; return sin(TAU * p) * a * sin(Math.PI * Math.min(1, x * 1.5)) * (x < 0.667 ? 1 : 0); }; }), b = svf('bp', 1500, 0.5); return () => d() + b(nz()) * 0.012; },
-    hum: () => { const l = svf('lp', 220), a = R(0, 6), b = R(0, 6); return t => 0.5 * sin(TAU * 50 * t) + 0.35 * sin(TAU * 100.2 * t + a) * (0.7 + 0.3 * sin(TAU * 0.2 * t)) + 0.14 * sin(TAU * 150 * t + b) + 0.08 * sin(TAU * 300.3 * t) * (0.5 + 0.5 * sin(TAU * 0.3 * t + b)) + l(nz()) * 0.5; },
-    static: () => { const h = svf('hp', 1200), g = wander(0, 1, 3); let hold = 0, v = 0, on = 0; return () => { if (chance(9 / SR)) on = chance(0.5) ? R(0.3, 1) : 0; if (--hold <= 0) { hold = R(2, 14); v = nz(); } return h(v) * on * 0.35 * g() + h(nz()) * 0.05; }; },
-    room: () => { const l = svf('lp', 300), h = svf('hp', 40), d = drops(0.5, () => ping(R(140, 380), R(70, 160), R(0.02, 0.05), R(0.05, 0.25))), m = svf('bp', 1100, 0.6); return () => h(l(nz())) * 0.5 + m(nz()) * 0.03 + d(); },
-    train: () => { const l = svf('lp', 190), m = svf('bp', 800, 1.4), k = svf('bp', 1500, 1.2); return t => { const x = t % 1.25, c = [0, 0.13, 0.42, 0.55].reduce((s, o) => s + (x >= o ? exp(-(x - o) / 0.018) : 0), 0); return l(nz()) * 1.1 * (0.8 + 0.2 * sin(TAU * 0.8 * t)) + (m(nz()) * 0.8 + k(nz()) * 0.3) * c; }; },
-    cicada: c => { const b = svf('bp', 5200 + 400 * c, 5), b2 = svf('bp', 6900, 6); return t => { const e = Math.pow(0.5 + 0.5 * sin(TAU * (t / 2.5 + c * 0.3)), 0.7), tr = 0.5 + 0.5 * Math.sign(sin(TAU * 44 * t)); return b(nz()) * e * (0.35 + 0.65 * tr) + b2(nz()) * (0.4 + 0.4 * sin(TAU * 0.4 * t)) * 0.4; }; },
-    radio: () => { const h = svf('hp', 700), b1 = svf('bp', 900, 4), f = wander(300, 2600, 1.4), a = wander(0, 1, 1.2); let p = 0, y = 0; return (t, i) => { p += f() / SR; if (i % 3000 === 0) b1.set(R(400, 2600)); if (chance(5 / SR)) y = R(0, 1); return sin(TAU * p) * 0.12 * a() + b1(nz()) * 0.7 * y * (0.5 + 0.5 * sin(TAU * 120 * t)) + h(nz()) * 0.07; }; },
-    crowd: () => { const vs = Array.from({ length: 9 }, () => { const b = svf('bp', R(350, 1500), R(3, 7)), r = R(2, 5), ph = R(0, 6); return t => b(nz()) * Math.max(0, sin(TAU * r * t + ph + 2 * sin(t * 1.3 + ph))) ** 2; }), l = svf('lp', 2600); return t => { let s = 0; for (const v of vs) s += v(t); return l(s); }; },
-    underwater: () => { const l = svf('lp', 260), d = drops(3.5, () => { const f = R(260, 800), n = R(0.03, 0.09), a = R(0.1, 0.45); let t = 0, p = 0; return () => { t += 1 / SR; if (t > n) return null; p += f * (1 + 1.6 * t / n) / SR; return sin(TAU * p) * a * sin(Math.PI * t / n); }; }); return t => l(nz()) * 1.2 * (0.7 + 0.3 * sin(TAU * 0.2 * t)) + d() * 0.4; },
-  };
   const OUT = {
     wave: (name, midi) => STACK[name] ? sawStack(mtof(midi), STACK[name]) : padWave(mtof(midi), SPEC[name].bw, SPEC[name].a),
     bred: (x, midi) => { const A = SPEC[x.a], B = SPEC[x.b], na = norm(A.a, midi), nb = norm(B.a, midi); return padWave(mtof(midi), lerp(A.bw, B.bw, x.x) * x.wide, (h, f) => (Math.pow(A.a(h, f) / na + 1e-5, 1 - x.x) * Math.pow(B.a(h, f) / nb + 1e-5, x.x)) * (1 + 1.6 * exp(-(((f - x.bump) / (x.bump * 0.18)) ** 2))), x.stretch); },      // a timbre between two others, with a bump and a warp of its own
-    smp: (name, midi) => SMP[name](mtof(midi)), vox: (y, midi) => [syllable(mtof(midi), y)], drum: (name, k, i) => DRUM[name](k, i), tex: name => loop(10, TEX[name]), noise: sec => [render(sec, nz), render(sec, nz)],
+    smp: (name, midi) => SMP[name](mtof(midi)), drum: (name, k, i) => DRUM[name](k, i), noise: sec => [render(sec, nz), render(sec, nz)],
     room: (sec, dec, dark, pre, rate) => [0, 1].map(() => { let y = 0; const d = new Float32Array(Math.round(sec * rate)); for (let i = Math.round(pre * rate * R(0.8, 1.2)); i < d.length; i++) { const t = i / rate, a = exp(-t * dark) * 0.75 + 0.06; y += a * (nz() - y); d[i] = y / Math.sqrt(a) * exp(-t / dec) * Math.min(1, (d.length - i) / 2000); } return d; }),
   };
   const norm = (a, midi) => { let s = 0; const f = mtof(midi); for (let h = 1; h < 60; h++) s = Math.max(s, a(h, h * f)); return s || 1; };
-  const TOOLS = { SR, TAU, clamp, lerp, ramp, mtof, rnd, nz, R, pick, chance, svf, render, saw, fft, loop, wander, drops, ping, modal, padWave }; for (const m of more) Object.assign(OUT, m(TOOLS));
+  const TOOLS = { SR, TAU, clamp, lerp, ramp, mtof, rnd, nz, R, pick, chance, svf, saw, fft }; for (const m of more) Object.assign(OUT, m(TOOLS));
   return (fn, s, args) => { seed = s | 0; return OUT[fn](...args); };
 }
 if (typeof module !== 'undefined') module.exports = DSP;

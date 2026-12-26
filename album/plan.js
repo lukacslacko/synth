@@ -115,14 +115,15 @@ P('damage', 'Digital damage', 0, 1, 0.01, r => Math.pow(r.next(), 2) * 0.6, pct,
 P('hybrid', 'Crossbreeding', 0, 1, 0.01, r => r.R(0.3, 0.95), pct, 'How strongly the instruments of two styles are bred into new ones.');
 P('acid', 'Acid', -1, 1, 0.01, r => r.R(-0.2, 0.4), off, 'Fewer or more squelching bass lines, even where they do not belong.');
 P('voices', 'Voices', -1, 1, 0.01, r => r.R(-0.3, 0.4), off, 'Chopped syllables and wordless singing.');
-P('texture', 'Weather', -1, 1, 0.01, r => r.R(-0.1, 0.4), off, 'Rain, sea, hum, birds, trains.');
+P('texture', 'Weather', -1, 1, 0.01, r => r.R(-0.1, 0.4), off, 'How loud the place is that the album is set in: rain, surf, birds, trains, the hum of a building.');
+SEL('climate', 'Where it is', () => Object.keys(ALBUM.CLIMATES).map(k => [k, ALBUM.CLIMATES[k].name]), (r, c) => { const w = {}; for (const k of STYLE_IDS) { const d = onMap(STYLES[k].x - c.hx, STYLES[k].y - c.hy), tex = STYLES[k].c.tex, all = sum(Object.values(tex)); if (d < 22) for (const n in tex) w[n] = (w[n] || 0) + tex[n] / all / (4 + d); } const all = sum(Object.values(w)) || 1; for (const n in w) w[n] /= all; return r.weigh(ALBUM.airOf(w)); }, 'The album takes place somewhere, and every track is another spot there. The styles around home suggest where.');
 P('pump', 'Pump', -1, 1, 0.01, near0(0.25), off, 'How far everything ducks under the kick.');
 P('low', 'Low end', -1, 1, 0.01, r => r.R(-0.1, 0.25), off, 'Weight of kick and bass.');
 
 const SEEDS = [                                    // the dice behind each part of the work
   ['story', 'Story', 'How the arc is dealt out to the tracks'], ['theme', 'Theme', 'The tune itself'], ['harmony', 'Harmony', 'Chords, keys and scales'],
   ['route', 'Route', 'Which styles each track moves between'], ['shape', 'Shape', 'Sections, builds and transitions'], ['groove', 'Groove', 'Drum and bass patterns'],
-  ['sound', 'Sound', 'Instruments and drum kits'], ['detail', 'Detail', 'Fills, ornaments, small variations'], ['words', 'Words', 'Titles'],
+  ['sound', 'Sound', 'Instruments and drum kits'], ['weather', 'Weather', 'Where the tracks take place, and what is heard there'], ['detail', 'Detail', 'Fills, ornaments, small variations'], ['words', 'Words', 'Titles'],
 ];
 const byId = {}; for (const p of PARAMS) byId[p.id] = p;
 const optionsOf = p => p.options();
@@ -536,8 +537,9 @@ function plan(rec) {
     if (t.i === 0 || t.i === N - 1 || (t.peak && c.roam < 0.9)) iv = 0; const p = c.t(t.i, 'root'); t.iv = iv; t.root = p !== undefined && isFinite(parseInt(p, 10)) ? 29 + mod(parseInt(p, 10) - 5, 12) : 29 + mod(home + iv - 29, 12);
   }
   // meter, tuning, the unusual idea, how the theme appears
-  const usedIdea = {}, usedTreat = {};
+  const usedIdea = {}, usedTreat = {}, usedPlace = {};
   for (const t of trs) {
+    const zp = rng(t.key('weather'), 'place'), auto = ALBUM.placeOf(c.climate, zp, st[t.i].e, usedPlace), [pc, pi0] = String(c.t(t.i, 'place') ?? '').split('.'), own = ALBUM.CLIMATES[pc] && ALBUM.CLIMATES[pc].places[+pi0]; t.place = ALBUM.visit(own ? pc : c.climate, own ? +pi0 : auto, zp);
     const r = rng(t.key('shape'), 'traits'), q = rng(t.key('harmony'), 'mode'), joy = ramp(t.g.joy, 0.15, 0.75);
     const pm = parseInt(c.t(t.i, 'n'), 10); t.n = [16, 12, 14, 20, 10, 18, 22].includes(pm) ? pm : r.chance(c.meter * 0.75 * (t.g.drp > 0.95 ? 0.5 : 1) * (1 - joy)) ? r.pick([14, 14, 14, 12, 12, 20, 20, 10, 18, 22]) : 16;
     const pi = c.t(t.i, 'idea'); t.idea = pi !== undefined ? (IDEAS[pi] ? pi : '') : r.chance((0.05 + 0.85 * c.odd) * (1 - 0.65 * joy)) && c.odd > 0 ? r.best(Object.keys(IDEAS), k => IDEAS[k].fit(t) + (PARTY[k] ?? -3) * joy + r.R(0, 1.7) - (usedIdea[k] || 0) * 1.6) : ''; if (t.idea) usedIdea[t.idea] = (usedIdea[t.idea] || 0) + 1;

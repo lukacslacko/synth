@@ -58,8 +58,8 @@ function prep(al, t) {
   C.root = () => t.root + (C.lift || 0); C.low = lo => fold(t.root, lo) + (C.lift || 0);
   // who plays: an instrument from each parent style, and how far between the two the crossbreed stands
   const { a, b, t0, t1 } = t.sty, x = clamp((t0 + t1) / 2, 0, 1), hy = al.c.hybrid;
-  const cast = (kind, key) => { const z = rng(t.key('sound'), 'cast', key || kind), role = { pads: 'pad', arps: 'arp' }[kind] || kind, got = k => kind === 'tex' ? z.weigh(STYLES[k].c[kind]) : ALBUM.hire(al, z, role, z.weigh(STYLES[k].c[kind]), g), A = got(a), B = a === b ? A : got(b); if (A === B) return { a: A, b: A, x: 0 }; const pure = z.next() < x ? 1 : 0; return { a: A, b: B, x: clamp(lerp(pure, lerp(x, 0.5, 0.35), ramp(hy + z.R(-0.35, 0.35), 0.25, 0.85)), 0, 1) }; };
-  C.cast = { lead: cast('lead'), lead2: cast('lead', 'lead2'), soft: cast('soft'), chord: cast('chord'), pad: cast('pads'), arp: cast('arps'), bass: cast('bass'), tex: cast('tex'), tex2: cast('tex', 'tex2') };
+  const cast = (kind, key) => { const z = rng(t.key('sound'), 'cast', key || kind), role = { pads: 'pad', arps: 'arp' }[kind] || kind, got = k => ALBUM.hire(al, z, role, z.weigh(STYLES[k].c[kind]), g), A = got(a), B = a === b ? A : got(b); if (A === B) return { a: A, b: A, x: 0 }; const pure = z.next() < x ? 1 : 0; return { a: A, b: B, x: clamp(lerp(pure, lerp(x, 0.5, 0.35), ramp(hy + z.R(-0.35, 0.35), 0.25, 0.85)), 0, 1) }; };
+  C.cast = { lead: cast('lead'), lead2: cast('lead', 'lead2'), soft: cast('soft'), chord: cast('chord'), pad: cast('pads'), arp: cast('arps'), bass: cast('bass') };
   return C;
 }
 
@@ -535,15 +535,18 @@ function stick(C, b, n) { const { N } = C, bar = C.ev.filter(e => e.b === b && e
 
 // ---------- weather, and the note that leads into the next track
 function textures(C) {
-  const { t, put } = C, g = t.g; if (g.tex < 0.05) return; const z = rng(t.key('sound'), 'weather');
-  for (const S of t.secs) { const v = g.tex * ({ break: 1, void: 1.15, drift: 0.95, intro: 0.9, outro: 0.9 }[S.k] || 0.5) * z.R(0.8, 1.1); put('tex', S.at, 0, S.bars * C.N, null, Math.min(1, v), { k: z.chance(0.7) ? 0 : 1 }); }
+  const { t, put } = C, g = t.g, P = t.place; if (g.tex < 0.05) return; const z = rng(t.key('weather'), 'when'), quiet = { break: 1, void: 1.15, drift: 0.95, intro: 0.9, outro: 0.9 }; let last = -99, n = 0;
+  for (const S of t.secs) {                        // the bed never stops. Its detail and the calls from far away come where the music leaves room for them
+    const open = quiet[S.k], v = g.tex * (open || 0.5) * z.R(0.8, 1.1), long = S.bars * C.N; put('tex', S.at, 0, long, null, Math.min(1, v), { k: 0 }); if (open ? z.chance(0.85) : z.chance(0.3)) { const from = open && S.bars >= 8 && z.chance(0.4) ? S.bars >> 1 : 0; put('tex', S.at + from, 0, long - from * C.N, null, Math.min(1, v * (open ? 0.62 : 0.5)), { k: 1 }); }
+    if (open) for (let k = 0; k < (S.bars >= 12 ? 2 : 1); k++) { const b = S.at + (k ? (S.bars >> 1) + z.int(Math.max(1, S.bars >> 2)) : z.int(Math.max(1, Math.min(3, S.bars - 1)))), at = t.barT[b]; if (at - last < 14 || !z.chance(0.8)) continue; last = at; put('call', b, z.pick([0, 0, 8, 12]) % C.N, 32, null, Math.min(0.9, g.tex * (open || 1) * z.R(0.5, 0.85) * (0.75 + 0.5 * P.force)), { k: n++ % P.calls.length, r: z.R(0.94, 1.06) }); }
+  }
 }
 function handover(C) {                             // under the last bars, the home note of what comes next
   const { t, al, put } = C, nx = al.tracks[t.i + 1]; if (!nx || t.link.k === 'cut' || t.link.k === 'mix') return; const n = Math.min(4, t.secs[t.secs.length - 1].bars), m = fold(nx.root, 57); put('hand', t.bars - n, 0, n * C.N, [m, m + 7, m + 12], 0.34, { wet: 1 });
 }
 
 // Nothing but air for more than a few seconds is a hole, not a breath, whatever led to it: a chord is held there. Only the voids may be empty, and not for long
-const AIR = new Set(['tex', 'fx', 'hand']);
+const AIR = new Set(['tex', 'call', 'fx', 'hand']);
 function fill(C) {
   const { t, N, put } = C, total = t.len, iv = C.ev.filter(e => !AIR.has(e.p) && e.v > 0.02).map(e => [e.t, e.t + e.d]).sort((a, b) => a[0] - b[0]), holes = []; let end = 0;
   for (const [a, z] of [...iv, [total, total]]) { if (a - end > 3) holes.push([end, a]); end = Math.max(end, z); }
@@ -557,7 +560,7 @@ function fill(C) {
 // ---------- the last pass: play the second half of a palindrome, make the mix points, sort, and measure every bar for the picture
 function finish(C) {
   const { t, N, al } = C;
-  if (t.idea === 'mirror') for (const e of C.ev.filter(e => e.p !== 'fx' && e.p !== 'hand' && e.p !== 'tex' && e.b < t.bars / 2)) { const held = e.n !== null && e.n !== undefined, end = (t.bars - e.b) * N - e.s - (held ? e.l : 0), b = Math.floor(end / N), s = end - b * N, S = t.secs.find(q => b >= q.at && b < q.at + q.bars); if (S && S.back) C.put(e.p, b, s, e.l, e.n, e.v, { ...e, p: e.p, b, s }); }
+  if (t.idea === 'mirror') for (const e of C.ev.filter(e => e.p !== 'fx' && e.p !== 'hand' && e.p !== 'tex' && e.p !== 'call' && e.b < t.bars / 2)) { const held = e.n !== null && e.n !== undefined, end = (t.bars - e.b) * N - e.s - (held ? e.l : 0), b = Math.floor(end / N), s = end - b * N, S = t.secs.find(q => b >= q.at && b < q.at + q.bars); if (S && S.back) C.put(e.p, b, s, e.l, e.n, e.v, { ...e, p: e.p, b, s }); }
   fill(C); const total = t.len; let ev = C.ev.filter(e => e.t < total - 0.01 && e.v > 0.012); for (const e of ev) { if (e.t + e.d > total + 0.4) e.d = Math.max(0.03, total + 0.4 - e.t); delete e.late; }
   ev.sort((a, b) => a.t - b.t || (a.p < b.p ? -1 : 1)); t.ev = ev;
   for (const k in t.lanes) { const L = t.lanes[k].sort((a, b) => a[0] - b[0]); let v = { hp: 20, lp: 20000 }[k] || 1; for (const x of L) if (x[1] === null) { x[1] = v; x[2] = 0; } else v = x[1]; t.lanes[k] = L; }

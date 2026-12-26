@@ -33,7 +33,7 @@ const Bank = {
     const k = this.key(fn, seed, args); if (this.got.has(k)) return null; if (this.wait.has(k)) return this.wait.get(k);
     const p = Pool.run(fn, seed, args, rush).then(ch => { const tie = ch[ch.length - 1].length === 2 ? ch.pop() : null, b = new AudioBuffer({ length: ch[0].length, numberOfChannels: ch.length, sampleRate: fn === 'room' ? args[4] : SR }); ch.forEach((d, i) => b.copyToChannel(d, i)); if (tie) b.tie = [tie[0] / SR, tie[1] / SR]; this.got.set(k, b); this.wait.delete(k); return b; }); this.wait.set(k, p); return p;
   },
-  drop(keep) { for (const k of this.got.keys()) if (/^(drum|bred|inst|word|sky)/.test(k) && !keep.has(k)) this.got.delete(k); },
+  drop(keep) { for (const k of this.got.keys()) if (/^(drum|bred|inst|word|sky|call)/.test(k) && !keep.has(k)) this.got.delete(k); },
 };
 const BASES = [33, 45, 57, 69, 81, 93], near = m => BASES[clamp(Math.round((m - 33) / 12), 0, 5)];      // one table per octave, played at most half an octave from home
 
@@ -103,7 +103,7 @@ function cross(A, B, x) {                          // the child of two instrumen
 // ---------- the sound of a track: its instruments, its drums, and the list of what the workshop must make for it
 const PARTS = {                                    // level, low cut, echo send, hall send, compressor
   bass: [0.78, 26, 0, 0.02], acid: [0.8, 105, 0.16, 0.06, 1], acid2: [0.6, 210, 0.24, 0.12, 1], chord: [0.62, 170, 0.18, 0.24, 1], pad: [0.6, 130, 0.04, 0.34], arp: [0.5, 240, 0.34, 0.22], lead: [0.7, 160, 0.22, 0.22, 1], lead2: [0.46, 200, 0.3, 0.32], soft: [0.62, 130, 0.32, 0.5], high: [0.4, 300, 0.2, 0.45],
-  bell: [0.44, 220, 0.3, 0.42], vox: [0.76, 170, 0.28, 0.26, 1], tuned: [0.6, 60, 0.14, 0.18], morse: [0.24, 400, 0.3, 0.2], wall: [0.55, 60, 0, 0.35], hand: [0.36, 120, 0.1, 0.6], tex: [0.85, 60, 0, 0.12],
+  bell: [0.44, 220, 0.3, 0.42], vox: [0.76, 170, 0.28, 0.26, 1], tuned: [0.6, 60, 0.14, 0.18], morse: [0.24, 400, 0.3, 0.2], wall: [0.55, 60, 0, 0.35], hand: [0.36, 120, 0.1, 0.6], tex: [1.05, 60, 0, 0.12],
 };
 const PUMPED = { bass: 1, chord: 1, pad: 1, tex: 0.5 }, HARD = { bass: g => g.bdr, lead: g => ramp(g.hrd, 0.3, 1.1), lead2: g => ramp(g.hrd, 0.4, 1.2) * 0.7, chord: g => ramp(g.hrd, 0.45, 1.1) * 0.7, arp: g => ramp(g.hrd, 0.6, 1.2) * 0.5, vox: g => ramp(g.hrd, 0.5, 1.2) * 0.5 };
 function voiceOf(t) {
@@ -116,7 +116,6 @@ function voiceOf(t) {
   const lo = fold(t.root, 28), f0 = mtof(lo > 35 ? lo - 5 : lo), r3 = x => Math.round(x * 1000) / 1000, ring = [[t.sty.a, 1 - (t.sty.t0 + t.sty.t1) / 2], [t.sty.b, (t.sty.t0 + t.sty.t1) / 2]].reduce((s, [k, w]) => s + (k === 'industrial' ? w : 0), 0);
   S.kit = { f0: r3(f0), ring: r3(clamp(ring, 0, 1)) }; for (const k of ['kdec', 'kdrv', 'kpt', 'snt', 'crs', 'tap', 'crm', 'met', 'brt', 'hdec', 'prk']) S.kit[k] = r3(g[k]);
   const w = lerp(0.7, 7.5, Math.pow(clamp(g.siz, 0, 1.3), 1.25)); S.room = [r3(clamp(w, 0.7, 8.5)), r3(clamp(w, 0.7, 8.5) * 0.235), r3(lerp(2.2, 0.7, clamp(g.siz, 0, 1))), 0.02];
-  S.tex = [K.tex, K.tex2].map(c => c.x < 0.5 ? c.a : c.b);
   return S;
 }
 const DRUMS = ['kick', 'snare', 'clap', 'hat', 'hat2', 'open', 'ride', 'shaker', 'tom', 'rim', 'zap'], YELLS = 2;
@@ -129,8 +128,9 @@ function shopping(t, rate) {                       // everything the workshop mu
   for (const p in notes) { const v = notes[p].map(e => e.v).sort((x, y) => x - y); S.split[p] = v[v.length >> 1] - 1e-6; }
   for (const p in S.P) if (used.has(p) && lohi[p]) for (const l of S.P[p].L) if (l[0].startsWith('m:')) for (const e of notes[p]) for (const n of Array.isArray(e.n) ? e.n : [e.n]) add(...made(S, l[0].slice(2), n + (l[2] || 0), e.v >= S.split[p])); else if (BUFS.has(l[0]) || l[0].startsWith('smp:') || l[0] === 'bred') for (const b of BASES) if (b >= near(lohi[p][0] + (l[2] || 0)) && b <= near(lohi[p][1] + (l[2] || 0))) add(...source(S, l[0], b));
   if (used.has('fx')) for (const b of [45, 57, 69]) add('wave', 0, ['supersaw', b]); if (used.has('vox')) for (const e of notes.vox) add('word', S.make, [e.y, zone(e.n), S.make]);
-  if (used.has('tex')) for (const x of S.tex) add('tex', 3, [x]); list.rate = rate; return t.shop = list;
+  for (const e of t.ev) if (e.p === 'tex' || e.p === 'call') add(...sky(t, e)); list.rate = rate; return t.shop = list;
 }
+const sky = (t, e) => { const P = t.place, root = fold(t.root, 45), seed = hash(t.key('weather') + P.id + e.p + e.k) & 0x3fffffff; return e.p === 'tex' ? ['sky', seed, [e.k ? P.more : P.bed, root, P.len[e.k]]] : ['call', seed, [P.calls[e.k], root, 0.45]]; };      // the bed or the detail of the place a track is in, or something called out there
 const made = (S, k, n, strong) => { const f = S.force[strong ? 1 : 0]; return ['inst', S.make + Math.round(f * 2), [k, zone(n, k), f, S.make]]; };
 const source = (S, w, base) => w === 'bred' ? ['bred', 2, [S.bred, base]] : w.startsWith('smp:') ? ['smp', 1, [w.slice(4), base]] : ['wave', 0, [w, base]];
 const stock = (t, rate, rush) => Promise.all(shopping(t, rate).map(([fn, s, a]) => Bank.need(fn, s, a, rush)).filter(Boolean)), stocked = (t, rate) => shopping(t, rate).every(([fn, s, a]) => Bank.got.has(Bank.key(fn, s, a)));
@@ -259,7 +259,8 @@ class Rig {
       case 'shout': this.shot(this.drum('shout', e.k), t, e.v, { ...o, room: 0.3, bus: e.fx ? this.fx : this.st.vox ? this.st.vox.in : this.drums }); return;
       case 'acid': this.acid(this.v1, t, e); return; case 'acid2': this.acid(this.v2, t, e); return; case 'wallkick': this.shot(this.drum('kick'), t, e.v * 0.5, { bus: this.st.wall ? this.st.wall.in : this.drums, r: 0.9 }); return;
       case 'vox': { const b = zone(e.n), s = Bank.get('word', S.make, [e.y, b, S.make]); if (!s) return; const { g, pan } = this.N, n = this.ctx.createBufferSource(), a = g(0), end = t + Math.min(d, 0.9); n.buffer = s; n.playbackRate.value = mtof(e.n) / mtof(b); a.gain.setValueAtTime(e.v, t); a.gain.setTargetAtTime(0, end, 0.02); let q = n.connect(a); if (o.pan) q = q.connect(pan(o.pan)); q.connect(e.fx ? this.fx : this.st.vox.in); const ends = [q]; if (e.hall) { const h = g(e.hall); q.connect(h).connect(this.hall); ends.push(h); } this.keep(n, ends); n.start(t); n.stop(end + 0.2); return; }
-      case 'tex': { const s = Bank.get('tex', 3, [S.tex[e.k]]); if (!s) return; const n = this.ctx.createBufferSource(), a = this.N.g(0), x = Math.min(3, d * 0.3); n.buffer = s; n.loop = true; a.gain.setValueAtTime(0, t); a.gain.linearRampToValueAtTime(e.v, t + (late ? 0.3 : x)); a.gain.setValueAtTime(e.v, t + Math.max(x, d - 0.5)); a.gain.linearRampToValueAtTime(0, t + d + 2.5); n.connect(a).connect(this.st.tex.in); this.keep(n, [a]); n.start(t, (e.b * 1.37 + late) % s.duration); n.stop(t + d + 2.6); return; }
+      case 'call': this.shot(Bank.get(...sky(this.t, e)), t, e.v * 0.8, { bus: this.st.tex ? this.st.tex.in : this.fx, r: e.r }); return;
+      case 'tex': { const s = Bank.get(...sky(this.t, e)); if (!s) return; const n = this.ctx.createBufferSource(), a = this.N.g(0), x = Math.min(3, d * 0.3); n.buffer = s; n.loop = true; a.gain.setValueAtTime(0, t); a.gain.linearRampToValueAtTime(e.v, t + (late ? 0.3 : x)); a.gain.setValueAtTime(e.v, t + Math.max(x, d - 0.5)); a.gain.linearRampToValueAtTime(0, t + d + 2.5); n.connect(a).connect(this.st.tex.in); this.keep(n, [a]); n.start(t, (e.b * 1.37 + late) % s.duration); n.stop(t + d + 2.6); return; }
       case 'fx': switch (e.k) {
         case 'crash': this.shot(Bank.get('drum', 7, ['crash']), t, e.v, { bus: this.fx, hall: 0.25, r: 0.92 + 0.18 * ((e.b * 0.37) % 1) }); return; case 'boom': this.shot(Bank.get('drum', 7, ['boom']), t, e.v, { bus: this.fx }); return; case 'fall': this.sweep(t + 0.01, Math.max(1.2, d), { type: 'lowpass', f0: 9000, f1: 180, v0: e.v, v1: 0.002, cut: 0.1, hall: 0.5 }); return;
         case 'rev': this.sweep(t, d - 0.01, { type: 'highpass', f0: 5200, f1: 1800, v1: e.v, q: 0, hall: 0.5 }); return; case 'rise': this.sweep(t, d, { f0: 350, f1: 9500, v0: 0.004, v1: e.v, q: 0.9, chop: e.chop }); return; case 'tone': this.riser(t, d, e.r, e.n, e.v); return; } return;
