@@ -1,0 +1,4 @@
+// every word that can be sung: those of the verses, and those a title can bring into them
+const fs = require('fs'), path = require('path'), vm = require('vm'), dir = path.join(__dirname, '..', 'album'); for (const f of ['dsp', 'weather', 'styles', 'plan', 'lyrics']) vm.runInThisContext(fs.readFileSync(path.join(dir, f + '.js'), 'utf8'));
+const { VERSES: { KINDS, NAMELESS, ANY, PARTY, DARK }, NAMES: N } = globalThis.ALBUM, all = new Set(['an']), of = s => s.replace(/\{\w\}/g, ' ').replace(/’/g, "'").replace(/[^A-Za-z' -]/g, ' ').split(' ').filter(w => w && w !== "'s").forEach(w => all.add(/^I('|$)/.test(w) ? w : w.toLowerCase()));
+for (const s of [...KINDS.flatMap(k => k[2]), ...NAMELESS, ...ANY, ...PARTY, ...DARK]) of(s.replace(/\|/g, ' ')); for (const f of N.WORDS) { for (const x of f.n) { of(x); of(N.plural(x)); } for (const x of [...f.m, ...f.a]) of(x); } for (const s of [...N.NUM, ...N.TIMES, ...N.WHOM]) of(s); console.log([...all].join('\n'));

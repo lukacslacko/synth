@@ -41,13 +41,13 @@ class Player {
   loud(v) { this.volume = v; if (this.ctx && this.state === 'playing') this.M.vol.gain.setTargetAtTime(v ** 2, this.ctx.currentTime, 0.03); }
   // while nothing urgent is going on, the next tracks are made ready
   async prepare(al) {
-    this.whose = al; if (this.preparing) return; this.preparing = true;
+    this.whose = al; if (al.tracks.some(t => t.sung)) ALBUM.voice(); if (this.preparing) return; this.preparing = true;
     try { for (;;) { const A = this.whose, p = this.at > 0 || this.running ? this.pos : 0, t = this.near(A, p).find(t => !(t.trim && stocked(t, this.rate)) && !this.busy.has(t)); if (!t || this.exporting) break; await this.ready(A, t); this.on.ready && this.on.ready(A, t); await wait(this.state === 'playing' ? 250 : 40); } if (!this.exporting) this.tidy(this.whose); } finally { this.preparing = false; }
   }
   near(al, p) { return al.tracks.filter(t => p < t.start + t.len).slice(0, 1 + AHEAD); }
   tidy(al) { const keep = new Set(), p = this.pos; for (const t of al.tracks) if (t.shop && (this.near(al, p).includes(t) || this.busy.has(t) || t.start < p + 1 && t.start + t.len > p - 20)) for (const [fn, s, a] of t.shop) keep.add(Bank.key(fn, s, a)); Bank.drop(keep); }
   async audition(id, c, done) {                    // one style by itself, playing this album's theme: the tune follows from its seed and from four settings
-    const S = ALBUM.STYLES[id], other = id === 'drone' ? 'ambient' : 'drone', al = ALBUM.plan({ seed: 'hear', pins: { len: 11, n: 3, exag: 1, hybrid: 0, odd: 0, 'seed.theme': c.s.theme, notes: c.notes, leap: c.leap, sync: c.sync, span: c.span, key: c.key, 't2.a': id, 't2.b': other, 't2.t0': 0, 't2.t1': 0, 't2.idea': '', 't2.n': 16, 't2.treat': 'full', 't2.e': clamp((S.x - 4) / 88, 0.08, 1) } }), t = al.tracks[1]; compose(al, t);
+    const S = ALBUM.STYLES[id], other = id === 'drone' ? 'ambient' : 'drone', al = ALBUM.plan({ seed: 'hear', pins: { len: 11, n: 3, exag: 1, hybrid: 0, odd: 0, 'seed.theme': c.s.theme, notes: c.notes, leap: c.leap, sync: c.sync, span: c.span, key: c.key, 't2.a': id, 't2.b': other, 't2.t0': 0, 't2.t1': 0, 't2.idea': '', 't2.n': 16, 't2.treat': 'full', sing: 'none', 't2.e': clamp((S.x - 4) / 88, 0.08, 1) } }), t = al.tracks[1]; compose(al, t);
     const p = moment(al, t); return this.play(al, p, { only: 1, until: p + 20, done });
   }
 }

@@ -127,7 +127,7 @@ function compose(al, t) {
   if (t.ev) return t;
   for (let i = 0; i < t.i; i++) if (t.idea === 'memory') prep(al, al.tracks[i]);
   const C = prep(al, t), { N, sc } = C, c = al.c, ev = C.ev = [], lanes = t.lanes = { hp: [], lp: [], gain: [], width: [], hall: [], dfb: [], lift: [] }, human = c.human, jit = rng(t.key('detail'), 'human'), idea = t.idea;
-  arrange(C); script(C);
+  arrange(C); script(C); if (t.sung) ALBUM.song.plan(C);
   const put = C.put = (p, b, s, l, n, v, x) => { if (!(v > 0.012) || b >= t.bars) return null; if (n > 98) n = 86 + (n - 86) % 12; const w = (jit.next() - 0.5) * human, e = { p, b, s, l, t: 0, d: 0, n, v: v * (1 + w * 0.3), o: 1, ...x }; e.t = Math.max(0, C.pos(b, s) + (e.late || 0) + (jit.next() - 0.5) * human * 0.011); e.d = Math.max(0.02, C.pos(b, s + l) - C.pos(b, s)); ev.push(e); return e; };
   const lane = C.lane = (k, b, s, v, kind = 0) => lanes[k].push([C.pos(b, s), v, kind]);
   const chordOf = C.chordOf = (S, k) => { if (S.k === 'build') { const q = Math.min(3, Math.floor(4 * k / S.bars)); return C.climb[S.bars >= 4 ? q : 3]; } for (const [a, z] of S.turn) if (k >= a && k < z) return C.Z[mod(Math.floor((k - a) / C.fast), 8)]; const P = S.chords === 'B' ? C.B : C.A; return P[mod(Math.floor(k / C.fast), 8)]; };      // turn: where the bridge is played, over chords of its own
@@ -561,14 +561,14 @@ function fill(C) {
 function finish(C) {
   const { t, N, al } = C;
   if (t.idea === 'mirror') for (const e of C.ev.filter(e => e.p !== 'fx' && e.p !== 'hand' && e.p !== 'tex' && e.p !== 'call' && e.b < t.bars / 2)) { const held = e.n !== null && e.n !== undefined, end = (t.bars - e.b) * N - e.s - (held ? e.l : 0), b = Math.floor(end / N), s = end - b * N, S = t.secs.find(q => b >= q.at && b < q.at + q.bars); if (S && S.back) C.put(e.p, b, s, e.l, e.n, e.v, { ...e, p: e.p, b, s }); }
-  fill(C); const total = t.len; let ev = C.ev.filter(e => e.t < total - 0.01 && e.v > 0.012); for (const e of ev) { if (e.t + e.d > total + 0.4) e.d = Math.max(0.03, total + 0.4 - e.t); delete e.late; }
+  if (t.sung) ALBUM.song.sing(C); fill(C); const total = t.len; let ev = C.ev.filter(e => e.t < total - 0.01 && e.v > 0.012); for (const e of ev) { if (e.t + e.d > total + 0.4) e.d = Math.max(0.03, total + 0.4 - e.t); delete e.late; }
   ev.sort((a, b) => a.t - b.t || (a.p < b.p ? -1 : 1)); t.ev = ev;
   for (const k in t.lanes) { const L = t.lanes[k].sort((a, b) => a[0] - b[0]); let v = { hp: 20, lp: 20000 }[k] || 1; for (const x of L) if (x[1] === null) { x[1] = v; x[2] = 0; } else v = x[1]; t.lanes[k] = L; }
   if (t.i > 0 && al.tracks[t.i - 1].link.k === 'mix') { const T1 = t.barT[ALBUM.swapAt(al.tracks[t.i - 1].link.over)]; t.lanes.hp = [[0, 230, 0], [T1 - 0.01, 230, 0], [T1, 20, 0], ...t.lanes.hp.filter(x => x[0] > T1)]; }       // the DJ's bass swap: the new track's low end waits, and half way it takes over
   if (t.link.k === 'mix') { const T1 = t.barT[t.bars - t.link.over + ALBUM.swapAt(t.link.over)]; t.lanes.hp = [...t.lanes.hp.filter(x => x[0] < T1 - 0.03), [T1 - 0.03, 20, 0], [T1, 230, 2], [t.len - 0.02, 420, 2]]; }
   measure(t); delete C.ev; delete C.put;
 }
-const WEIGHT = { shout: 0.4, kick: 1, snare: 0.7, clap: 0.6, brk: 0.5, dirt: 0.7, bass: 0.8, acid: 0.7, acid2: 0.6, chord: 0.5, lead: 0.9, lead2: 0.5, arp: 0.35, hat: 0.16, open: 0.3, ride: 0.3, shaker: 0.1, perc: 0.25, vox: 0.5, pad: 0.4, soft: 0.45, bell: 0.3 };
+const WEIGHT = { song: 0.7, shout: 0.4, kick: 1, snare: 0.7, clap: 0.6, brk: 0.5, dirt: 0.7, bass: 0.8, acid: 0.7, acid2: 0.6, chord: 0.5, lead: 0.9, lead2: 0.5, arp: 0.35, hat: 0.16, open: 0.3, ride: 0.3, shaker: 0.1, perc: 0.25, vox: 0.5, pad: 0.4, soft: 0.45, bell: 0.3 };
 function measure(t) {                              // per bar: how much is going on, how rough, how the drums fall
   const M = t.meas = Array.from({ length: t.bars }, () => ({ e: 0, kick: 0, top: 0, rough: 0 }));
   for (const e of t.ev) { const m = M[e.b]; if (!m) continue; const w = (WEIGHT[e.p] || 0.1) * e.v, long = e.d > 1 ? Math.min(16, Math.ceil(e.l / t.n)) : 1; if (long > 1) for (let j = 0; j < long && e.b + j < t.bars; j++) M[e.b + j].e += w * 2; else m.e += w; if (e.p === 'kick') m.kick += e.v; if (e.p === 'hat' || e.p === 'open' || e.p === 'ride' || e.p === 'shaker') m.top += e.v; if (e.p === 'dirt' || e.p === 'acid' || e.p === 'acid2') m.rough += e.v; }

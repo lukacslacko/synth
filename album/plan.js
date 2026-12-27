@@ -55,6 +55,7 @@ P('contrast', 'Contrast', 0, 1.5, 0.01, r => r.R(0.85, 1.2), pct, 'How far apart
 P('peak', 'Climax at', 0.15, 0.96, 0.01, (r, c) => clamp(Math.round(100 * (arcPeak(c.arc) + r.R(-0.05, 0.05))) / 100, 0.15, 0.96), pct, 'How far into the album the highest point comes.');
 P('nested', 'Follow the theme', 0, 1, 0.01, r => r.R(0.55, 1), pct, 'The keys and lengths of the tracks follow the notes of the theme: the album is the theme, played once, very slowly.');
 P('gaps', 'Silence between', 0, 1, 0.01, r => r.pick([0.05, 0.15, 0.25, 0.4]), pct, 'At 0 every track flows or mixes into the next. At 100% they stand apart.');
+SEL('sing', 'Singing', () => [['none', 'Nobody sings'], ['few', 'In a few songs'], ['half', 'In half of the songs'], ['all', 'In every song that can be sung']], () => 'half', 'A singer with words of her own for every title. Only the tracks that are sung change; the others stay as they are.');
 
 group = 'Theme';
 P('notes', 'Notes in a phrase', 3, 9, 1, r => r.pick([4, 4, 5, 5, 6, 6, 7]), v => v, 'How many notes the first phrase has. A phrase is two bars, and the theme grows from it.');
@@ -123,7 +124,7 @@ P('low', 'Low end', -1, 1, 0.01, r => r.R(-0.1, 0.25), off, 'Weight of kick and 
 const SEEDS = [                                    // the dice behind each part of the work
   ['story', 'Story', 'How the arc is dealt out to the tracks'], ['theme', 'Theme', 'The tune itself'], ['harmony', 'Harmony', 'Chords, keys and scales'],
   ['route', 'Route', 'Which styles each track moves between'], ['shape', 'Shape', 'Sections, builds and transitions'], ['groove', 'Groove', 'Drum and bass patterns'],
-  ['sound', 'Sound', 'Instruments and drum kits'], ['weather', 'Weather', 'Where the tracks take place, and what is heard there'], ['detail', 'Detail', 'Fills, ornaments, small variations'], ['words', 'Words', 'Titles'],
+  ['sound', 'Sound', 'Instruments and drum kits'], ['weather', 'Weather', 'Where the tracks take place, and what is heard there'], ['detail', 'Detail', 'Fills, ornaments, small variations'], ['words', 'Words', 'Titles, lyrics, and which tracks are sung'],
 ];
 const byId = {}; for (const p of PARAMS) byId[p.id] = p;
 const optionsOf = p => p.options();
@@ -510,8 +511,8 @@ function makeWords(c, trs) {
     () => Cap(r.pick(NUM)) + ' ways to leave ' + an(take('n')), () => 'The opposite of ' + take('m'), () => 'Directions to the ' + take('n'), () => 'The ' + take('n') + ' will see you now', () => 'Thank you for the ' + take('m'), () => 'Further adventures of ' + an(take('n')), () => 'An introduction to ' + (r.chance(0.5) ? take('m') : plural(take('n'))), () => 'Nobody’s ' + take('n'), () => 'Lessons in ' + take('m'), () => Cap(an(take('n'))) + ' of one’s own',
     () => 'The year of the ' + take('n'), () => 'Small ' + plural(take('n')) + ', large ' + plural(take('n')), () => 'In case of ' + take('m'), () => 'The ' + take('n') + ' orchestra', () => 'Conversations with ' + an(take('n')), () => 'A brief stay in ' + take('m')];
   const order = r.shuffle(T); r = rng(c.s.words, 'album'); const title = r.pick(A)();
-  for (const t of trs) { r = rng(c.s.words, 'title', t.i); const odd = r.chance(0.45), own = order[t.i % order.length](); t.title = c.t(t.i, 'title') || (odd && (t.g.stu > 0.6 || t.g.hrd > 0.85) ? invent(r) : own); }
-  return c.pins.title || title;
+  for (const t of trs) { r = rng(c.s.words, 'title', t.i); const odd = r.chance(0.45), own = order[t.i % order.length](); t.title = (t.own = odd && (t.g.stu > 0.6 || t.g.hrd > 0.85) ? invent(r) : own, c.t(t.i, 'title') || t.own); }      // own: what the seed calls it. Its words follow that one, so that a new name on the sleeve does not change the song
+  return { title: c.pins.title || title, fields: fs };
 }
 
 // ---------- putting the plan together
@@ -550,7 +551,7 @@ function plan(rec) {
     t.form = formKind(c, t, rng(t.key('shape'), 'kind'));
   }
   layTime(c, trs, notes);
-  const album = { c, theme, home: { x: c.hx, y: c.hy, reach: reachOf(c), near: nearestTo(c.hx, c.hy) }, arc: ARCS[c.arc], tracks: trs, dur: trs.dur, peakAt }; album.title = makeWords(c, trs);
+  const album = { c, theme, home: { x: c.hx, y: c.hy, reach: reachOf(c), near: nearestTo(c.hx, c.hy) }, arc: ARCS[c.arc], tracks: trs, dur: trs.dur, peakAt }; Object.assign(album, makeWords(c, trs)); if (ALBUM.song) ALBUM.song.cast(c, trs, rec);
   return album;
 }
 
@@ -610,5 +611,5 @@ const edges = (al, t) => {
   return { inn: a && a.k === 'fade' ? a.fade * 0.75 : a && a.k === 'mix' ? bars(0, a.over) * 0.35 : t.i === 0 && t.e < 0.4 ? 3 : 0, out: z.k === 'fade' ? z.fade : z.k === 'mix' ? bars(t.bars - z.over + swapAt(z.over), t.bars) : z.k === 'end' ? Math.min(12, t.len * 0.1) : 0 };
 };
 const faded = x => x < 0.5 ? x * 1.44 : 0.72 + (x - 0.5) * 0.56;                 // two tracks half way through a fade are both at 0.72, so that together they are as loud as one
-Object.assign(ALBUM, { edges, swapAt, faded, Rng, rng, hash, code, clamp, lerp, ramp, mod, sum, PARAMS, SEEDS, ARCS, MODES, ALIEN, NOTE, TREATS, IDEAS, FORMS, FORM_NAMES, resolve, plan, route: c => chooseStyles(c, dealArc(c)), apart, walk, onMap, spot, nearestTo, semi, snap, fold, inChord, progressions, eight, tension, sayStyle, keyName, meterName, optionsOf, paramById: byId });
+Object.assign(ALBUM, { edges, swapAt, faded, Rng, rng, hash, code, clamp, lerp, ramp, mod, sum, PARAMS, SEEDS, ARCS, MODES, ALIEN, NOTE, TREATS, IDEAS, FORMS, FORM_NAMES, resolve, plan, route: c => chooseStyles(c, dealArc(c)), apart, walk, onMap, spot, nearestTo, semi, snap, fold, inChord, progressions, eight, tension, sayStyle, keyName, meterName, optionsOf, paramById: byId, NAMES: { WORDS, NUM, TIMES, WHOM, plural, an } });
 })(typeof window === 'undefined' ? globalThis : window);
