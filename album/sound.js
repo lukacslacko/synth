@@ -119,7 +119,7 @@ function voiceOf(t) {
   const w = clamp(lerp(0.7, 7.5, Math.pow(clamp(g.siz, 0, 1.3), 1.25)), 0.7, 8.5); S.room = [r3(w), r3(w * 0.235), r3(lerp(2.2, 0.7, clamp(g.siz, 0, 1))), 0.02]; S.waits = w > 1.1 ? WAITS.map(x => r3(x * lerp(0.24, 0.5, ramp(w, 1.1, 7)))) : null;
   return S;
 }
-const DRUMS = ['kick', 'snare', 'clap', 'hat', 'hat2', 'open', 'ride', 'shaker', 'tom', 'rim', 'zap'], YELLS = 2;
+const DRUMS = ['kick', 'snare', 'clap', 'hat', 'hat2', 'open', 'ride', 'shaker', 'tom', 'rim', 'zap'], YELLS = 1;
 const drumArgs = (S, name, i) => i === undefined ? [name, S.kit] : [name, S.kit, i];
 function shopping(t, rate) {                       // everything the workshop must have ready before this track can play
   if (t.shop && t.shop.rate === rate) return t.shop; const S = voiceOf(t), list = [], seen = new Set(), add = (fn, seed, args, now) => { const k = Bank.key(fn, seed, args); if (!seen.has(k)) { seen.add(k); list.push([fn, seed, args, now]); } }, lohi = {}, used = new Set(), notes = {};
